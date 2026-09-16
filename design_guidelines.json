@@ -1,0 +1,89 @@
+{
+  "app_identity": {
+    "name": "VelvetVault Web3 (Adult Dating, Social & Crypto Marketplace)",
+    "vibe": "Crypto Elegant / Dark Obsidian & Champagne Gold / Web3 Native Luxury",
+    "theme": "Dark Mode Default with Deep Obsidian background (#08080C), Champagne Gold (#D4AF37 / #F3E5AB), Crimson Velvet (#8B0000 / #E63946) and Cyber Cyan (#00F2FE) accents",
+    "target_audience": "Adults (18+), Web3 crypto users, digital creators, high-net-worth bid participants, privacy-conscious social users"
+  },
+  "typography": {
+    "headline_font": "Cabinet Grotesk / Syne / Clash Display (Display Sans with sharp geometry)",
+    "body_font": "Outfit / Plus Jakarta Sans (Clean geometric readability)",
+    "mono_font": "JetBrains Mono / Space Mono (For wallet addresses, token amounts, auction counters, hash signatures)",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-none",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight",
+      "h3": "text-xl sm:text-2xl font-semibold tracking-normal",
+      "h4": "text-lg sm:text-xl font-medium",
+      "body": "text-base text-slate-300 leading-relaxed",
+      "small_label": "text-xs uppercase tracking-[0.2em] font-mono text-amber-400/90"
+    }
+  },
+  "colors": {
+    "background_primary": "#07080D",
+    "background_secondary": "#0F111A",
+    "surface_card": "rgba(18, 20, 31, 0.75)",
+    "border_subtle": "rgba(255, 255, 255, 0.08)",
+    "border_gold": "rgba(212, 175, 55, 0.3)",
+    "accent_gold": "#D4AF37",
+    "accent_gold_hover": "#F5D061",
+    "accent_crimson": "#E63946",
+    "accent_cyan": "#00F2FE",
+    "accent_purple": "#8A2BE2",
+    "text_primary": "#F8FAFC",
+    "text_secondary": "#94A3B8",
+    "text_muted": "#64748B"
+  },
+  "surfaces_and_effects": {
+    "glassmorphism": "backdrop-blur-xl bg-slate-950/70 border border-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.4)]",
+    "gold_beam_card": "relative overflow-hidden rounded-2xl bg-gradient-to-b from-slate-900/90 to-slate-950/90 border border-amber-500/20 hover:border-amber-400/50 transition-all duration-300 shadow-xl hover:shadow-amber-500/10",
+    "neon_glow": "shadow-[0_0_20px_rgba(212,175,55,0.25)]",
+    "crimson_pulse": "shadow-[0_0_15px_rgba(230,57,70,0.3)]"
+  },
+  "key_features_layout": {
+    "wallet_header": "Fixed top bar with backdrop blur, wallet connect button (MetaMask/WalletConnect mock toggle + testnet support), balance display (ETH/USDT/VELVET), notification center, and adult 18+ verification badge",
+    "dating_swipe": "Interactive Tinder/Bumble style card stack with high-resolution adult profile preview, bio, verified status, crypto tip button, virtual time auction button, swipe left/right animations",
+    "zora_social_feed": "Web3 mintable posts feed (photo/video/text), collect NFT button, tip creator in ETH/SOL/USDT, comment drawer, like/re-share metrics, creator membership tiers",
+    "virtual_time_auctions": "Live bidding marketplace for 1-on-1 virtual dates/consultations. Dynamic bid inputs, countdown timer, minimum bid increment, bidder leaderboard",
+    "crypto_marketplace": "Digital & adult items, exclusive creator content, physical discretion items. Buy now with connected wallet, filter by category/price/rating, verified seller badges",
+    "classifieds_adult": "Private listings, discrete meetups, VIP companionship, verified identity trust scores, escrow payment system indicator",
+    "ai_matchmaker": "AI profile optimization, compatible match score calculator, automated opener suggestions, adult fantasy preference matcher"
+  },
+  "image_urls": {
+    "cyberpunk_model_1": "https://images.unsplash.com/photo-1580428180098-24b353d7e9d9?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDZ8MHwxfHNlYXJjaHwxfHxjeWJlcnB1bmslMjBsdXh1cnklMjBkYXJrJTIwcG9ydHJhaXQlMjBuZW9uJTIwbW9kZWx8ZW58MHx8fHwxNzg5NTYzMDI3fDA&ixlib=rb-4.1.0&q=85",
+    "cyberpunk_model_2": "https://images.unsplash.com/photo-1595271444083-08084c6857c7?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDZ8MHwxfHNlYXJjaHw0fHxjeWJlcnB1bmslMjBsdXh1cnklMjBkYXJrJTIwcG9ydHJhaXQlMjBuZW9uJTIwbW9kZWx8ZW58MHx8fHwxNzg5NTYzMDI3fDA&ixlib=rb-4.1.0&q=85",
+    "neon_portrait_purple": "https://images.unsplash.com/flagged/photo-1579451443170-44b3963c3341?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDZ8MHwxfHNlYXJjaHwzfHxjeWJlcnB1bmslMjBsdXh1cnklMjBkYXJrJTIwcG9ydHJhaXQlMjBuZW9uJTIwbW9kZWx8ZW58MHx8fHwxNzg5NTYzMDI3fDA&ixlib=rb-4.1.0&q=85",
+    "neon_portrait_blue": "https://images.unsplash.com/flagged/photo-1579451442952-f0365f3f0aed?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDZ8MHwxfHNlYXJjaHwyfHxjeWJlcnB1bmslMjBsdXh1cnklMjBkYXJrJTIwcG9ydHJhaXQlMjBuZW9uJTIwbW9kZWx8ZW58MHx8fHwxNzg5NTYzMDI3fDA&ixlib=rb-4.1.0&q=85",
+    "abstract_gold_sphere": "https://images.unsplash.com/photo-1625014618427-fbc980b974f5?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDZ8MHwxfHNlYXJjaHwzfHxjcnlwdG8lMjBmdXR1cmlzdGljJTIwZGFyayUyMGdvbGQlMjBhYnN0cmFjdCUyMGFydHdvcmt8ZW58MHx8fHwxNzg5NTYzMDI3fDA&ixlib=rb-4.1.0&q=85",
+    "crypto_coins_surface": "https://images.pexels.com/photos/8048194/pexels-photo-8048194.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+    "abstract_gold_hexagons": "https://images.pexels.com/photos/30869730/pexels-photo-30869730.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+  },
+  "testing_requirements": {
+    "data_testid_rule": "ALL interactive components, buttons, inputs, tabs, modal triggers, wallet connect elements, bid buttons, card swipe actions, and transaction statuses MUST have explicit data-testid attributes in kebab-case format.",
+    "examples": [
+      "data-testid=\"connect-wallet-button\"",
+      "data-testid=\"dating-swipe-like-button\"",
+      "data-testid=\"dating-swipe-pass-button\"",
+      "data-testid=\"place-bid-input\"",
+      "data-testid=\"place-bid-submit-button\"",
+      "data-testid=\"social-feed-mint-button\"",
+      "data-testid=\"marketplace-buy-now-button\"",
+      "data-testid=\"ai-matchmaker-generate-button\"",
+      "data-testid=\"classifieds-create-listing-button\""
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Ensure all code files are Javascript (.js / .jsx), NOT Typescript (.tsx).",
+    "Implement seamless dark theme with high contrast gold and crimson elements.",
+    "Implement real wallet connection mock/testnet simulation (MetaMask modal with Sepolia/Goerli/Polygon testnet option) that updates global wallet balance state.",
+    "Include a rich multi-tab interface: Dating/Matches, Zora Feed, Bidding/Auctions, Crypto Marketplace, Classifieds, Adult Store, AI Matchmaker, Wallet/Vault.",
+    "Ensure high usability, smooth animations with Framer Motion or Tailwind transitions, and realistic sample data for profiles, auctions, marketplace items, and feed posts.",
+    "Add explicit data-testid to every interactive button, input, tab, card, and modal trigger."
+  ],
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": [
+    "Avoid default Vercel/Inter look. Use expressive display fonts and luxury dark obsidian palette.",
+    "Never use full-screen flat gradients or unpadded border containers.",
+    "Ensure WCAG AA readability for all text against dark surfaces (minimum 4.5:1 ratio).",
+    "Never rely on transparent backgrounds for dropdowns or floating headers; use backdrop-blur with semi-opaque dark surface fill.",
+    "Every button and input MUST include hover, focus, and active state styles as well as data-testid."
+  ]
+}
