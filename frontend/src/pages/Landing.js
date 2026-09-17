@@ -1,7 +1,7 @@
 import React from "react";
 import { motion } from "framer-motion";
 import { useWallet } from "../context/WalletContext";
-import { Gem, Wallet2, Flame, Gavel, Store, Sparkles, ShieldCheck, AlertTriangle } from "lucide-react";
+import { Gem, Wallet2, Flame, Gavel, Store, Sparkles, ShieldCheck, AlertTriangle, QrCode } from "lucide-react";
 
 const features = [
   { icon: Flame, title: "Web3 Dating", desc: "Swipe, match & flirt with verified profiles. Tip in crypto." },
@@ -11,7 +11,7 @@ const features = [
 ];
 
 export default function Landing() {
-  const { connect, loginDemo, connecting, error, hasMetaMask } = useWallet();
+  const { connect, connectWalletConnect, loginDemo, connecting, error, hasMetaMask } = useWallet();
 
   return (
     <div className="app-bg min-h-screen">
@@ -45,12 +45,22 @@ export default function Landing() {
                 data-testid="landing-connect-button"
               >
                 <Wallet2 className="w-5 h-5" />
-                {connecting ? "Connecting…" : "Connect Wallet to Enter"}
+                {connecting ? "Connecting…" : "Connect MetaMask"}
               </button>
-              <div className="flex items-center gap-2 text-sm text-slate-500">
-                <ShieldCheck className="w-4 h-4 text-cyan" /> Sign a message — no gas, no transaction.
-              </div>
+              <button
+                onClick={connectWalletConnect}
+                disabled={connecting}
+                className="btn-ghost rounded-full px-8 py-4 flex items-center justify-center gap-2 text-base"
+                data-testid="landing-walletconnect-button"
+              >
+                <QrCode className="w-5 h-5 text-gold" />
+                WalletConnect
+              </button>
             </div>
+            <div className="mt-3 flex items-center gap-2 text-sm text-slate-500">
+              <ShieldCheck className="w-4 h-4 text-cyan" /> Sign a message — no gas, no transaction.
+            </div>
+
 
             <button
               onClick={loginDemo}

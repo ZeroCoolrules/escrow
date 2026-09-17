@@ -34,10 +34,20 @@ export function WalletProvider({ children }) {
     else setLoaded(true);
   }, [refreshUser]);
 
+  const _loginWithSigner = async (signer) => {
+    const addr = (await signer.getAddress()).toLowerCase();
+    const { data: nonceData } = await api.post("/auth/nonce", { address: addr });
+    const signature = await signer.signMessage(nonceData.message);
+    const { data } = await api.post("/auth/verify", { address: addr, signature });
+    localStorage.setItem("vv_token", data.token);
+    setUser(data.user);
+    setAddress(data.user.address);
+  };
+
   const connect = async () => {
     setError("");
     if (!hasMetaMask) {
-      setError("MetaMask not detected. Install the MetaMask browser extension to continue.");
+      setError("MetaMask not detected. Install the MetaMask browser extension or use WalletConnect.");
       return;
     }
     setConnecting(true);
@@ -65,15 +75,41 @@ export function WalletProvider({ children }) {
         }
       }
       const signer = await provider.getSigner();
-      const addr = (await signer.getAddress()).toLowerCase();
-      const { data: nonceData } = await api.post("/auth/nonce", { address: addr });
-      const signature = await signer.signMessage(nonceData.message);
-      const { data } = await api.post("/auth/verify", { address: addr, signature });
-      localStorage.setItem("vv_token", data.token);
-      setUser(data.user);
-      setAddress(data.user.address);
+      await _loginWithSigner(signer);
     } catch (e) {
       setError(e?.response?.data?.detail || e?.message || "Connection failed");
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const connectWalletConnect = async () => {
+    setError("");
+    const projectId = process.env.REACT_APP_WALLETCONNECT_PROJECT_ID;
+    if (!projectId) {
+      setError("WalletConnect is not configured yet.");
+      return;
+    }
+    setConnecting(true);
+    try {
+      const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
+      const wc = await EthereumProvider.init({
+        projectId,
+        chains: [11155111],
+        showQrModal: true,
+        metadata: {
+          name: "VelvetVault",
+          description: "Web3 dating, social & crypto marketplace",
+          url: window.location.origin,
+          icons: [`${window.location.origin}/favicon.ico`],
+        },
+      });
+      await wc.connect();
+      const provider = new BrowserProvider(wc);
+      const signer = await provider.getSigner();
+      await _loginWithSigner(signer);
+    } catch (e) {
+      setError(e?.response?.data?.detail || e?.message || "WalletConnect failed");
     } finally {
       setConnecting(false);
     }
@@ -102,7 +138,7 @@ export function WalletProvider({ children }) {
 
   return (
     <WalletContext.Provider
-      value={{ address, user, connect, loginDemo, disconnect, connecting, error, hasMetaMask, refreshUser, loaded, setUser }}
+      value={{ address, user, connect, connectWalletConnect, loginDemo, disconnect, connecting, error, hasMetaMask, refreshUser, loaded, setUser }}
     >
       {children}
     </WalletContext.Provider>

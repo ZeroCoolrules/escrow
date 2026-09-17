@@ -4,7 +4,7 @@ import api from "../lib/api";
 import { useToast } from "../components/Toast";
 import { useWallet } from "../context/WalletContext";
 import { PageLoader, SectionHeader, shortAddr } from "../components/common";
-import { Copy, Droplets, ArrowDownRight, ArrowUpRight, Package, Save } from "lucide-react";
+import { Copy, Droplets, ArrowDownRight, ArrowUpRight, Package, Save, Coins, Banknote } from "lucide-react";
 
 const TOKENS = [
   { key: "ETH", label: "Ethereum", color: "text-cyan" },
@@ -19,6 +19,7 @@ export default function WalletVault() {
   const { push } = useToast();
   const [profile, setProfile] = useState({ name: "", city: "", bio: "" });
   const [saving, setSaving] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(null);
 
   const load = async () => setData((await api.get("/wallet")).data);
   useEffect(() => { load(); }, []);
@@ -36,6 +37,17 @@ export default function WalletVault() {
     try { const { data } = await api.put("/profile", profile); setUser(data); push("Profile saved!", "success"); }
     catch { push("Save failed", "error"); }
     setSaving(false);
+  };
+
+  const withdraw = async (currency, amount) => {
+    if (!amount || amount <= 0) return;
+    setWithdrawing(currency);
+    try {
+      const { data } = await api.post("/wallet/withdraw", { currency, amount });
+      push(`Payout sent! Tx ${data.tx_hash.slice(0, 10)}…`, "success");
+      refreshUser(); load();
+    } catch (e) { push(e?.response?.data?.detail || "Withdrawal failed", "error"); }
+    setWithdrawing(null);
   };
 
   if (!data) return <PageLoader />;
@@ -68,6 +80,49 @@ export default function WalletVault() {
             <p className="text-xs text-slate-500 mt-1">{t.key}</p>
           </motion.div>
         ))}
+      </div>
+
+      <div className="glass gold-border rounded-2xl p-6 mb-8" data-testid="creator-earnings-panel">
+        <div className="flex items-center gap-2 mb-1">
+          <Coins className="w-5 h-5 text-gold" />
+          <h3 className="font-display font-bold text-lg">Creator Earnings</h3>
+        </div>
+        <p className="text-slate-400 text-sm mb-5">Tips, collects and sales you've earned. Withdraw straight to your connected wallet.</p>
+        <div className="grid sm:grid-cols-3 gap-4">
+          {TOKENS.map((t) => {
+            const earned = (data.earnings || {})[t.key] ?? 0;
+            return (
+              <div key={t.key} className="glass rounded-xl p-4 border border-white/10" data-testid={`earning-${t.key}`}>
+                <p className="text-xs uppercase tracking-widest font-mono text-slate-500">{t.label}</p>
+                <p className={`font-mono text-xl mt-1 ${t.color}`}>{earned.toLocaleString(undefined, { maximumFractionDigits: 4 })} {t.key}</p>
+                <button
+                  onClick={() => withdraw(t.key, earned)}
+                  disabled={earned <= 0 || withdrawing === t.key}
+                  className="btn-gold rounded-full w-full py-2 mt-3 text-xs flex items-center justify-center gap-1.5"
+                  data-testid={`withdraw-${t.key}-button`}
+                >
+                  <Banknote className="w-3.5 h-3.5" /> {withdrawing === t.key ? "Sending…" : "Withdraw All"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {(data.withdrawals || []).length > 0 && (
+          <div className="mt-5 pt-4 border-t border-white/10">
+            <p className="text-xs uppercase tracking-widest font-mono text-gold/80 mb-3">Payout History</p>
+            <div className="space-y-2 max-h-40 overflow-auto no-scrollbar">
+              {data.withdrawals.map((w) => (
+                <div key={w.id} className="flex items-center justify-between text-sm" data-testid="withdrawal-row">
+                  <a href={`https://sepolia.etherscan.io/tx/${w.tx_hash}`} target="_blank" rel="noreferrer" className="font-mono text-cyan text-xs hover:underline truncate max-w-[55%]">
+                    {w.tx_hash.slice(0, 14)}…
+                  </a>
+                  <span className="text-xs text-green-400 capitalize">{w.status}</span>
+                  <span className="font-mono text-gold text-sm">{w.amount} {w.currency}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">

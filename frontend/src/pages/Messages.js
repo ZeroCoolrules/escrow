@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import api from "../lib/api";
+import { streamSSE } from "../lib/stream";
 import { PageLoader, SectionHeader, Spinner } from "../components/common";
 import { Send, Heart, MessageCircle } from "lucide-react";
 
@@ -23,14 +24,19 @@ export default function Messages() {
   const send = async () => {
     if (!input.trim() || sending) return;
     const text = input.trim();
-    setMsgs((m) => [...m, { id: Math.random().toString(), sender: "me", text }]);
+    setMsgs((m) => [...m, { id: "u" + Math.random(), sender: "me", text }]);
     setInput(""); setSending(true);
+    const replyId = "r" + Math.random();
+    setMsgs((m) => [...m, { id: replyId, sender: "them", text: "" }]);
     try {
-      await api.post(`/messages/${active.id}`, { text });
-      const { data } = await api.get(`/messages/${active.id}`);
-      setMsgs(data);
-    } catch {}
-    setSending(false);
+      await streamSSE(`/messages/${active.id}/stream`, { text },
+        (delta) => setMsgs((m) => m.map((x) => x.id === replyId ? { ...x, text: x.text + delta } : x)),
+        () => setSending(false)
+      );
+    } catch {
+      setMsgs((m) => m.map((x) => x.id === replyId ? { ...x, text: "Hey! 😊" } : x));
+      setSending(false);
+    }
   };
 
   if (!matches) return <PageLoader />;
@@ -68,10 +74,11 @@ export default function Messages() {
                   {msgs.length === 0 && <p className="text-center text-slate-500 text-sm mt-8">Say hi to {active.name} 👋</p>}
                   {msgs.map((m) => (
                     <div key={m.id} className={`flex ${m.sender === "me" ? "justify-end" : "justify-start"}`}>
-                      <div className={`max-w-[75%] rounded-2xl px-4 py-2 text-sm ${m.sender === "me" ? "btn-gold" : "glass border border-white/10 text-slate-200"}`}>{m.text}</div>
+                      <div className={`max-w-[75%] rounded-2xl px-4 py-2 text-sm ${m.sender === "me" ? "btn-gold" : "glass border border-white/10 text-slate-200"}`}>
+                        {m.text ? m.text : <Spinner className="w-4 h-4 text-gold" />}
+                      </div>
                     </div>
                   ))}
-                  {sending && <div className="flex justify-start"><div className="glass rounded-2xl px-4 py-2"><Spinner className="w-4 h-4 text-gold" /></div></div>}
                   <div ref={endRef} />
                 </div>
                 <div className="p-3 border-t border-white/10 flex gap-2">

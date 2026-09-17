@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { motion } from "framer-motion";
 import api from "../lib/api";
+import { streamSSE } from "../lib/stream";
 import { useToast } from "../components/Toast";
 import { SectionHeader, Spinner } from "../components/common";
 import { Sparkles, Wand2, MessageSquare, Send, Copy } from "lucide-react";
@@ -85,11 +86,18 @@ function Concierge() {
     const msg = input.trim();
     setMessages((m) => [...m, { role: "user", text: msg }]);
     setInput(""); setLoading(true);
+    const idx = { current: null };
+    setMessages((m) => { idx.current = m.length; return [...m, { role: "assistant", text: "" }]; });
     try {
-      const { data } = await api.post("/ai/chat", { session_id: sessionId.current, message: msg });
-      setMessages((m) => [...m, { role: "assistant", text: data.reply }]);
-    } catch (e) { push(e?.response?.data?.detail || "AI error", "error"); }
-    setLoading(false);
+      await streamSSE("/ai/chat/stream", { session_id: sessionId.current, message: msg },
+        (delta) => setMessages((m) => {
+          const copy = [...m];
+          copy[copy.length - 1] = { role: "assistant", text: (copy[copy.length - 1].text || "") + delta };
+          return copy;
+        }),
+        () => setLoading(false)
+      );
+    } catch (e) { push("AI error", "error"); setLoading(false); }
   };
 
   return (
@@ -98,11 +106,10 @@ function Concierge() {
         {messages.map((m, i) => (
           <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
             <div className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${m.role === "user" ? "btn-gold" : "glass border border-white/10 text-slate-200"}`}>
-              {m.text}
+              {m.text ? m.text : <Spinner className="w-4 h-4 text-gold" />}
             </div>
           </div>
         ))}
-        {loading && <div className="flex justify-start"><div className="glass rounded-2xl px-4 py-2.5"><Spinner className="w-4 h-4 text-gold" /></div></div>}
         <div ref={endRef} />
       </div>
       <div className="p-4 border-t border-white/10 flex gap-2">

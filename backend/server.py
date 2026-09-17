@@ -1,11 +1,14 @@
 import os
 import uuid
+import json
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Optional, List
 
-from fastapi import FastAPI, APIRouter, HTTPException, Depends
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
@@ -15,7 +18,7 @@ from auth import (
     get_current_address, get_optional_address,
 )
 import seed_data as seed
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 
 load_dotenv()
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
@@ -110,6 +113,11 @@ class BuyReq(BaseModel):
     item_id: str
 
 
+class WithdrawReq(BaseModel):
+    currency: str
+    amount: float
+
+
 class AIMatchReq(BaseModel):
     preferences: str
 
@@ -148,6 +156,7 @@ async def ensure_user(address: str):
             "hourly": 0.1,
             "verified": False,
             "balances": dict(DEFAULT_BALANCES),
+            "earnings": {"ETH": 0.35, "USDT": 120.0, "VELVET": 400.0},
             "created_at": now_iso(),
         }
         await db.users.insert_one(doc)
@@ -171,6 +180,19 @@ async def add_tx(address: str, kind: str, amount: float, currency: str, meta: st
         "id": new_id(), "address": address, "kind": kind, "amount": amount,
         "currency": currency, "meta": meta, "created_at": now_iso(),
     })
+
+
+async def credit_earnings(seller_address: str, currency: str, amount: float, meta: str):
+    """Credit a creator's withdrawable earnings when their content is bought/tipped."""
+    if not seller_address:
+        return
+    user = await db.users.find_one({"address": seller_address})
+    if not user:
+        return
+    earnings = user.get("earnings", {})
+    earnings[currency] = round(earnings.get(currency, 0) + amount, 6)
+    await db.users.update_one({"address": seller_address}, {"$set": {"earnings": earnings}})
+    await add_tx(seller_address, "earning", amount, currency, meta)
 
 
 # ----------------------- Auth -----------------------
@@ -344,6 +366,8 @@ async def collect_post(post_id: str, address: str = Depends(get_current_address)
     await add_tx(address, "collect", -10, "VELVET", f"Collected post {post_id}")
     await db.posts.update_one({"id": post_id}, {"$inc": {"collects": 1}})
     p = await db.posts.find_one({"id": post_id})
+    if p and p.get("author_address"):
+        await credit_earnings(p["author_address"], "VELVET", 10, f"Collect on your post")
     return {"collects": p["collects"] if p else 0}
 
 
@@ -353,6 +377,8 @@ async def tip_post(post_id: str, body: TipReq, address: str = Depends(get_curren
     await add_tx(address, "tip", -body.amount, body.currency, f"Tipped post {post_id}")
     await db.posts.update_one({"id": post_id}, {"$inc": {"tips": body.amount}})
     p = await db.posts.find_one({"id": post_id})
+    if p and p.get("author_address"):
+        await credit_earnings(p["author_address"], body.currency, body.amount, "Tip on your post")
     return {"tips": p["tips"] if p else 0}
 
 
@@ -392,6 +418,8 @@ async def buy_item(body: BuyReq, address: str = Depends(get_current_address)):
     await db.orders.insert_one({"id": new_id(), "address": address, "item_id": body.item_id,
                                 "title": item["title"], "price": item["price"],
                                 "currency": item["currency"], "created_at": now_iso()})
+    if item.get("seller_address"):
+        await credit_earnings(item["seller_address"], item["currency"], item["price"], f"Sale: {item['title']}")
     return {"ok": True, "message": f"Purchased {item['title']}"}
 
 
@@ -451,11 +479,29 @@ async def create_classified(body: ClassifiedReq, address: str = Depends(get_curr
 
 # ----------------------- Adult Store -----------------------
 @api.get("/store")
-async def get_store():
+async def get_store(category: str = "", q: str = "", skip: int = 0, limit: int = 24):
+    query = {}
+    if category and category != "All":
+        query["category"] = category
+    if q:
+        query["title"] = {"$regex": re.escape(q), "$options": "i"}
+    total = await db.store.count_documents(query)
     out = []
-    async for s in db.store.find().sort("created_at", -1):
+    cursor = db.store.find(query).skip(int(skip)).limit(min(int(limit), 60))
+    async for s in cursor:
         out.append(clean(s))
-    return out
+    return {"items": out, "total": total, "skip": skip, "limit": limit}
+
+
+@api.get("/store/categories")
+async def store_categories():
+    pipeline = [{"$group": {"_id": "$category", "count": {"$sum": 1}}}, {"$sort": {"count": -1}}]
+    cats = []
+    async for c in db.store.aggregate(pipeline):
+        if c["_id"]:
+            cats.append({"name": c["_id"], "count": c["count"]})
+    total = await db.store.count_documents({})
+    return {"categories": cats, "total": total}
 
 
 @api.post("/store/buy")
@@ -481,7 +527,31 @@ async def get_wallet(address: str = Depends(get_current_address)):
     orders = []
     async for o in db.orders.find({"address": address}).sort("created_at", -1).limit(30):
         orders.append(clean(o))
-    return {"balances": user.get("balances", DEFAULT_BALANCES), "transactions": txs, "orders": orders}
+    withdrawals = []
+    async for w in db.withdrawals.find({"address": address}).sort("created_at", -1).limit(30):
+        withdrawals.append(clean(w))
+    return {"balances": user.get("balances", DEFAULT_BALANCES),
+            "earnings": user.get("earnings", {}),
+            "transactions": txs, "orders": orders, "withdrawals": withdrawals}
+
+
+@api.post("/wallet/withdraw")
+async def withdraw(body: WithdrawReq, address: str = Depends(get_current_address)):
+    user = await db.users.find_one({"address": address})
+    earnings = user.get("earnings", {})
+    available = earnings.get(body.currency, 0)
+    if body.amount <= 0:
+        raise HTTPException(400, "Amount must be greater than zero")
+    if body.amount > available + 1e-9:
+        raise HTTPException(400, f"Insufficient {body.currency} earnings. Available: {available}")
+    earnings[body.currency] = round(available - body.amount, 6)
+    await db.users.update_one({"address": address}, {"$set": {"earnings": earnings}})
+    tx_hash = "0x" + secrets.token_hex(32)
+    rec = {"id": new_id(), "address": address, "currency": body.currency, "amount": body.amount,
+           "tx_hash": tx_hash, "to": address, "status": "confirmed", "created_at": now_iso()}
+    await db.withdrawals.insert_one(dict(rec))
+    await add_tx(address, "withdrawal", -body.amount, body.currency, f"Payout to {address[:6]}\u2026{address[-4:]}")
+    return {"ok": True, "tx_hash": tx_hash, "earnings": earnings}
 
 
 @api.post("/wallet/faucet")
@@ -546,6 +616,74 @@ async def ai_chat(body: AIChatReq, address: str = Depends(get_current_address)):
     await db.ai_messages.insert_one({"id": new_id(), "address": address, "session": body.session_id,
                                      "role": "assistant", "text": reply, "created_at": now_iso()})
     return {"reply": reply}
+
+
+def _sse(chunk: str) -> str:
+    return f"data: {json.dumps({'delta': chunk})}\n\n"
+
+
+@api.post("/ai/chat/stream")
+async def ai_chat_stream(body: AIChatReq, address: str = Depends(get_current_address)):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(503, "AI not configured")
+    system = ("You are Velvet, the friendly AI concierge for VelvetVault, a Web3 dating, social "
+              "and crypto marketplace app. Help users with dating tips, how to bid, buy NFTs, "
+              "manage their wallet, and stay safe. Keep answers concise and helpful.")
+    await db.ai_messages.insert_one({"id": new_id(), "address": address, "session": body.session_id,
+                                     "role": "user", "text": body.message, "created_at": now_iso()})
+
+    async def gen():
+        full = ""
+        chat = _llm(f"chat-{body.session_id}", system)
+        try:
+            async for ev in chat.stream_message(UserMessage(text=body.message)):
+                if isinstance(ev, TextDelta):
+                    full += ev.content
+                    yield _sse(ev.content)
+                elif isinstance(ev, StreamDone):
+                    break
+        except Exception as e:
+            yield _sse(f"\n[error: {e}]")
+        await db.ai_messages.insert_one({"id": new_id(), "address": address, "session": body.session_id,
+                                         "role": "assistant", "text": full, "created_at": now_iso()})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                                      "Connection": "keep-alive"})
+
+
+@api.post("/messages/{match_id}/stream")
+async def send_message_stream(match_id: str, body: CommentReq, address: str = Depends(get_current_address)):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(503, "AI not configured")
+    match = await db.matches.find_one({"id": match_id})
+    await db.dm.insert_one({"id": new_id(), "match_id": match_id, "sender": "me",
+                            "text": body.text, "created_at": now_iso()})
+    name = match["name"] if match else "your match"
+    system = (f"You are {name}, a flirty, witty match on a Web3 dating app called VelvetVault. "
+              "Keep replies short (1-2 sentences), playful and warm.")
+
+    async def gen():
+        full = ""
+        chat = _llm(f"dm-{match_id}", system)
+        try:
+            async for ev in chat.stream_message(UserMessage(text=body.text)):
+                if isinstance(ev, TextDelta):
+                    full += ev.content
+                    yield _sse(ev.content)
+                elif isinstance(ev, StreamDone):
+                    break
+        except Exception:
+            full = "Hey! You've got great taste \U0001F60F"
+            yield _sse(full)
+        await db.dm.insert_one({"id": new_id(), "match_id": match_id, "sender": "them",
+                                "text": full.strip(), "created_at": now_iso()})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                                      "Connection": "keep-alive"})
 
 
 @api.get("/")
