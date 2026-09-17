@@ -1,0 +1,31 @@
+{
+  "summary": "Iteration 3 verified new on-chain Escrow feature (off-chain/UI parts) + light regressions. Backend: 3 new escrow tests added (config not-deployed, create+list+patch buyer_confirmed flip, 404 on unknown deal) + full suite regression = 42 passed / 1 skipped (pre-existing insufficient-balance placeholder). Frontend: nav-escrow link routes to /escrow; because contract is not deployed, escrow-status-pending banner is shown, 3 how-it-works step cards render, and escrow-empty state is shown (no deals). Classifieds 'Pay via Escrow' button gracefully handles not-deployed state — no crash, no navigation, no wallet transaction attempted (URL remains /classifieds, no console errors from ethers/wallet). Regressions confirmed: demo login works, Store shows 4,627 total products, WalletVault Creator Earnings shows 3 currency withdraw buttons.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "General", "issues": ["React Router v6→v7 future-flag warnings (informational, non-blocking, pre-existing)"]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py Escrow endpoints: PATCH /escrow/deals/{id} does not verify that a state transition 'Released' is only reachable when both parties confirmed; a party could send state=Released directly and it would be persisted off-chain even though on-chain would reject. Off-chain mirror can drift from contract truth — consider validating both_confirmed before allowing Released, or reject any Released/Refunded PATCH that lacks a matching tx_hash to be re-verified server-side.",
+    "EscrowStateReq.state has no enum/whitelist validation — any string is accepted and stored. Add Literal['Awaiting','Released','Refunded'].",
+    "GET /escrow/config reads escrow_deployment.json synchronously on every request; small but non-async I/O inside async handler. Cache the config in memory and invalidate on file mtime change.",
+    "create_escrow_deal lowercases seller but not buyer (buyer comes from JWT). Ensure address casing is consistent everywhere used for the $or match in list_escrow_deals — could cause list to miss deals if JWT address casing differs.",
+    "Pre-existing: server.py is now ~779 lines, still worth splitting into routers (auth/store/wallet/ai/escrow/etc.).",
+    "Pre-existing: CORS allow_origins=['*'] with allow_credentials=True; adjust_balance non-atomic read-modify-write."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": { "backend": "100% (42/42 executed, 1 unrelated skip)", "frontend": "100% (escrow page + not-deployed classifieds fallback + regressions verified)" },
+  "test_credentials": "Demo wallet via landing-demo-button. Age gate bypass: localStorage.setItem('vv_age','1').",
+  "seed_data_creation": "None — startup seeds all collections. Test created one TEST_ prefixed escrow deal in mongo (via API) which remains harmless.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "backend_test.py now covers escrow config/create/list/patch alongside prior coverage. When escrow contract eventually gets deployed (escrow_deployment.json present), re-run test_escrow_config expecting deployed=true + address/abi/chainId=11155111. The frontend escrow-status-deployed banner uses data-testid=escrow-status-deployed; classified Pay via Escrow will then require MetaMask (test browser has none) so UI will fall back to 'Connect MetaMask' info toast — that path is not automatable without wallet mocking."
+}

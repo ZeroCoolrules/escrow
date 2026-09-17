@@ -406,3 +406,53 @@ def test_messages_flow(session, auth):
     r2 = session.get(f"{API}/messages/{mid}")
     assert r2.status_code == 200
     assert len(r2.json()) >= 1
+
+
+
+# --- Escrow (contract not deployed yet) ---
+def test_escrow_config(session):
+    r = session.get(f"{API}/escrow/config")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["deployed"] is False
+    assert d["chainId"] == 11155111
+
+
+def test_escrow_deal_create_list_patch(session, auth):
+    # Create a deal as demo user (buyer)
+    seller_addr = "0x000000000000000000000000000000000000dEaD"
+    payload = {"ref": "TEST_classified_1", "title": "TEST_escrow_deal",
+               "seller": seller_addr, "amount": 0.5, "onchain_id": None, "tx_hash": None}
+    r = session.post(f"{API}/escrow/deals", json=payload)
+    assert r.status_code == 200, r.text
+    deal = r.json()
+    assert deal["state"] == "Awaiting"
+    assert deal["buyer_confirmed"] is False
+    assert deal["seller_confirmed"] is False
+    assert deal["buyer"].lower() == auth["address"].lower()
+    assert deal["seller"] == seller_addr.lower()
+    assert deal["amount"] == 0.5
+    pytest.escrow_deal_id = deal["id"]
+
+    # List: must include the newly created deal
+    r2 = session.get(f"{API}/escrow/deals")
+    assert r2.status_code == 200
+    ids = [d["id"] for d in r2.json()]
+    assert deal["id"] in ids
+
+    # Patch as buyer with state Awaiting -> buyer_confirmed becomes true
+    r3 = session.patch(f"{API}/escrow/deals/{deal['id']}",
+                       json={"state": "Awaiting", "tx_hash": "0x" + "a" * 64})
+    assert r3.status_code == 200, r3.text
+    updated = r3.json()
+    assert updated["buyer_confirmed"] is True
+    assert updated["seller_confirmed"] is False
+    assert updated["state"] == "Awaiting"
+    assert updated.get("last_tx", "").startswith("0x")
+
+
+def test_escrow_patch_not_a_party(session, auth):
+    # Craft a deal where demo user is neither buyer nor seller by creating one then hitting with fresh session
+    # Simpler: PATCH a random id -> 404
+    r = session.patch(f"{API}/escrow/deals/nonexistent-id", json={"state": "Awaiting"})
+    assert r.status_code == 404

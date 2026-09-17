@@ -731,19 +731,24 @@ async def list_escrow_deals(address: str = Depends(get_current_address)):
 
 @api.patch("/escrow/deals/{deal_id}")
 async def update_escrow_deal(deal_id: str, body: EscrowStateReq, address: str = Depends(get_current_address)):
+    if body.state not in ("Awaiting", "Released", "Refunded"):
+        raise HTTPException(400, "Invalid state")
     deal = await db.escrow_deals.find_one({"id": deal_id})
     if not deal:
         raise HTTPException(404, "Deal not found")
     if address not in (deal["buyer"], deal["seller"]):
         raise HTTPException(403, "Not a party to this deal")
-    updates = {"state": body.state}
-    if body.state in ("Released", "Refunded"):
-        pass
+
+    updates = {}
+    if body.state == "Refunded":
+        updates["state"] = "Refunded"
     else:
-        if address == deal["buyer"]:
-            updates["buyer_confirmed"] = True
-        if address == deal["seller"]:
-            updates["seller_confirmed"] = True
+        # Record this party's confirmation, then derive the real state.
+        buyer_ok = deal.get("buyer_confirmed", False) or address == deal["buyer"]
+        seller_ok = deal.get("seller_confirmed", False) or address == deal["seller"]
+        updates["buyer_confirmed"] = buyer_ok
+        updates["seller_confirmed"] = seller_ok
+        updates["state"] = "Released" if (buyer_ok and seller_ok) else "Awaiting"
     if body.tx_hash:
         updates["last_tx"] = body.tx_hash
     await db.escrow_deals.update_one({"id": deal_id}, {"$set": updates})
