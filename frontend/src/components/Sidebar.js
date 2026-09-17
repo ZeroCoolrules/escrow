@@ -1,6 +1,6 @@
 import React from "react";
 import { NavLink } from "react-router-dom";
-import { Flame, LayoutGrid, Gavel, Store, Newspaper, ShoppingBag, Sparkles, MessageCircle, Wallet2, X } from "lucide-react";
+import { Flame, LayoutGrid, Gavel, Store, Newspaper, ShoppingBag, Sparkles, MessageCircle, Wallet2, ShieldCheck, X } from "lucide-react";
 
 const links = [
   { to: "/", label: "Dating", icon: Flame, testid: "nav-dating", end: true },
@@ -11,6 +11,7 @@ const links = [
   { to: "/store", label: "Adult Store", icon: ShoppingBag, testid: "nav-store" },
   { to: "/ai", label: "AI Matchmaker", icon: Sparkles, testid: "nav-ai" },
   { to: "/messages", label: "Messages", icon: MessageCircle, testid: "nav-messages" },
+  { to: "/escrow", label: "Escrow Center", icon: ShieldCheck, testid: "nav-escrow" },
   { to: "/wallet", label: "My Vault", icon: Wallet2, testid: "nav-wallet" },
 ];
 

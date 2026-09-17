@@ -1,0 +1,31 @@
+{
+  "summary": "Iteration 2 tests focused on new features: real Adult Store inventory (4627 products / 36 categories), creator payouts/withdrawals, SSE streaming for AI Concierge and DM, and WalletConnect button on landing. Backend: 39 passed / 1 skipped pytest cases (skip is the pre-existing insufficient-balance placeholder). Frontend: full flow verified via Playwright — landing renders all 3 wallet buttons, demo login works, Store shows 4627 total with search+category+load-more+buy, WalletVault shows Creator Earnings panel with per-currency earnings {ETH:0.35, USDT:120, VELVET:400}, Withdraw ETH All zeroed ETH earnings and appended a withdrawal row with tx hash, AI Concierge streamed reply (125→161 chars over ~1s SSE), and DM streaming produced 'Hey you 😏 sliding into my corner of VelvetVault…' from Rowan. No console errors from WalletConnect lazy import.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "General", "issues": ["React Router v6→v7 future-flag warnings (informational, non-blocking)"]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py has grown to ~715 lines; splitting into routers (auth/store/wallet/ai/etc.) would help maintainability.",
+    "adjust_balance / earnings updates use non-atomic read-modify-write (find_one then update_one). Concurrent withdrawals or purchases could double-spend simulated funds — prefer $inc with conditional filter.",
+    "CORS allow_origins=['*'] together with allow_credentials=True is invalid per fetch spec; restrict origins.",
+    "Store /api/store regex search only matches title. Consider indexing title (text index) + searching manufacturer for better UX on 4627 items.",
+    "SSE endpoints don't propagate real errors to client cleanly — a raised exception inside stream_message is swallowed and a generic string is streamed. Consider emitting a structured error event.",
+    "Withdrawals are ledgered but there is no rate-limit / anti-abuse; a demo user could spam /wallet/withdraw. Not blocking for MVP but worth flagging."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": { "backend": "100% (39/39 executed, 1 unrelated skip)", "frontend": "100% (all 7 new-feature flows + regressions verified)" },
+  "test_credentials": "Demo wallet via landing-demo-button (POST /api/auth/demo). Age gate: localStorage.setItem('vv_age','1').",
+  "seed_data_creation": "None manually — startup seeds all collections (profiles, posts, marketplace, auctions, classifieds, store=4627 items). Demo users seeded with earnings {ETH:0.35, USDT:120, VELVET:400}.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "backend_test.py now covers store pagination/category/search/buy, wallet withdraw (happy path + insufficient + zero), and SSE streaming for both /api/ai/chat/stream and /api/messages/{id}/stream. UI wallet route is /wallet (not /vault). Streaming responses are fast (<1s for short prompts) — poll interval should be ≤300ms if trying to observe growth mid-stream; otherwise validate final content length > 0. To reproduce a match in Dating use selector data-testid=dating-swipe-like-button and swipe ~5-10 profiles (65% match chance)."
+}

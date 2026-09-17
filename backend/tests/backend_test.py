@@ -204,12 +204,50 @@ def test_classifieds_create(session, auth):
 
 
 # --- Store ---
-def test_store_list(session):
-    r = session.get(f"{API}/store")
+def test_store_categories(session):
+    r = session.get(f"{API}/store/categories")
     assert r.status_code == 200
-    items = r.json()
-    assert len(items) > 0
-    pytest.store_item = items[0]
+    d = r.json()
+    assert "categories" in d and "total" in d
+    assert isinstance(d["categories"], list) and len(d["categories"]) > 0
+    assert d["total"] > 0
+    pytest.store_total = d["total"]
+    pytest.store_cat = d["categories"][0]["name"]
+
+
+def test_store_list_paginated(session):
+    r = session.get(f"{API}/store", params={"skip": 0, "limit": 12})
+    assert r.status_code == 200
+    d = r.json()
+    assert "items" in d and "total" in d
+    assert isinstance(d["items"], list) and len(d["items"]) <= 12
+    assert d["total"] == pytest.store_total
+    pytest.store_item = d["items"][0]
+
+
+def test_store_pagination_offset(session):
+    r1 = session.get(f"{API}/store", params={"skip": 0, "limit": 6})
+    r2 = session.get(f"{API}/store", params={"skip": 6, "limit": 6})
+    assert r1.status_code == 200 and r2.status_code == 200
+    ids1 = {i["id"] for i in r1.json()["items"]}
+    ids2 = {i["id"] for i in r2.json()["items"]}
+    assert ids1.isdisjoint(ids2)
+
+
+def test_store_category_filter(session):
+    cat = pytest.store_cat
+    r = session.get(f"{API}/store", params={"category": cat, "limit": 10})
+    assert r.status_code == 200
+    d = r.json()
+    assert all(i["category"] == cat for i in d["items"])
+
+
+def test_store_search(session):
+    r = session.get(f"{API}/store", params={"q": "silicone", "limit": 5})
+    assert r.status_code == 200
+    d = r.json()
+    for i in d["items"]:
+        assert "silicone" in i["title"].lower()
 
 
 def test_store_buy(session, auth):
@@ -217,6 +255,96 @@ def test_store_buy(session, auth):
     r = session.post(f"{API}/store/buy", json={"item_id": item["id"]})
     assert r.status_code == 200
     assert "discreet" in r.json()["message"].lower()
+
+
+# --- Streaming SSE ---
+def test_ai_chat_stream(session, auth):
+    url = f"{API}/ai/chat/stream"
+    with session.post(url, json={"session_id": "sse-test", "message": "hi in 3 words"},
+                      stream=True, timeout=60) as r:
+        assert r.status_code == 200
+        assert "text/event-stream" in r.headers.get("content-type", "")
+        deltas = []
+        done = False
+        for raw in r.iter_lines(decode_unicode=True):
+            if not raw or not raw.startswith("data:"):
+                continue
+            payload = raw[5:].strip()
+            if payload == "[DONE]":
+                done = True
+                break
+            import json as _j
+            try:
+                obj = _j.loads(payload)
+                if obj.get("delta"):
+                    deltas.append(obj["delta"])
+            except Exception:
+                pass
+        assert done
+        assert len("".join(deltas)) > 0
+
+
+def test_messages_stream(session, auth):
+    # ensure match
+    profiles = session.get(f"{API}/dating/profiles").json()
+    for p in profiles[:15]:
+        r = session.post(f"{API}/dating/swipe", json={"profile_id": p["id"], "direction": "like"})
+        if r.json().get("matched"):
+            break
+    matches = session.get(f"{API}/dating/matches").json()
+    if not matches:
+        pytest.skip("no match to test streaming DM")
+    mid = matches[0]["id"]
+    url = f"{API}/messages/{mid}/stream"
+    with session.post(url, json={"text": "hi"}, stream=True, timeout=60) as r:
+        assert r.status_code == 200
+        got = ""
+        done = False
+        for raw in r.iter_lines(decode_unicode=True):
+            if not raw or not raw.startswith("data:"):
+                continue
+            p = raw[5:].strip()
+            if p == "[DONE]":
+                done = True
+                break
+            import json as _j
+            try:
+                obj = _j.loads(p)
+                if obj.get("delta"):
+                    got += obj["delta"]
+            except Exception:
+                pass
+        assert done and len(got) > 0
+
+
+# --- Withdrawals ---
+def test_withdraw_flow(session, auth):
+    w = session.get(f"{API}/wallet").json()
+    earnings = w.get("earnings", {})
+    eth_earn = earnings.get("ETH", 0)
+    assert eth_earn > 0, f"expected demo user seed earnings ETH>0, got {eth_earn}"
+
+    r = session.post(f"{API}/wallet/withdraw", json={"currency": "ETH", "amount": eth_earn})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] and body["tx_hash"].startswith("0x") and len(body["tx_hash"]) == 66
+    assert body["earnings"]["ETH"] == 0 or abs(body["earnings"]["ETH"]) < 1e-6
+
+    # verify persisted
+    w2 = session.get(f"{API}/wallet").json()
+    assert w2["earnings"].get("ETH", 0) == 0 or abs(w2["earnings"]["ETH"]) < 1e-6
+    assert any(x["tx_hash"] == body["tx_hash"] for x in w2["withdrawals"])
+
+
+def test_withdraw_insufficient(session, auth):
+    r = session.post(f"{API}/wallet/withdraw", json={"currency": "ETH", "amount": 9999})
+    assert r.status_code == 400
+    assert "insufficient" in (r.json().get("detail", "").lower())
+
+
+def test_withdraw_zero(session, auth):
+    r = session.post(f"{API}/wallet/withdraw", json={"currency": "USDT", "amount": 0})
+    assert r.status_code == 400
 
 
 # --- Wallet ---

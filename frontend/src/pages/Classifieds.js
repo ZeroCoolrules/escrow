@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import api from "../lib/api";
+import { getEscrowConfig, createDeal } from "../lib/escrow";
 import { useToast } from "../components/Toast";
+import { useNavigate } from "react-router-dom";
 import { PageLoader, SectionHeader, VerifiedBadge } from "../components/common";
 import { MapPin, ShieldCheck, Plus, X, Lock } from "lucide-react";
 
@@ -40,12 +42,45 @@ function Modal({ onClose, onCreate }) {
 export default function Classifieds() {
   const [items, setItems] = useState(null);
   const [modal, setModal] = useState(false);
+  const [escrowCfg, setEscrowCfg] = useState({ deployed: false });
+  const [paying, setPaying] = useState(null);
   const { push } = useToast();
+  const navigate = useNavigate();
 
   const load = async () => setItems((await api.get("/classifieds")).data);
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); getEscrowConfig().then(setEscrowCfg).catch(() => {}); }, []);
 
   const create = async (form) => { await api.post("/classifieds", form); push("Classified posted!", "success"); setModal(false); load(); };
+
+  const payEscrow = async (c) => {
+    if (!escrowCfg.deployed) {
+      push("On-chain escrow is being activated — deployer wallet needs Sepolia funds. Try again soon.", "info");
+      return;
+    }
+    if (!window.ethereum) {
+      push("Connect MetaMask (with Sepolia ETH) to pay via on-chain escrow.", "info");
+      return;
+    }
+    if (c.currency !== "ETH") {
+      push("On-chain escrow currently supports ETH deals only.", "info");
+      return;
+    }
+    const seller = c.poster_address;
+    if (!seller) {
+      push("This listing has no on-chain seller address. Escrow request sent off-chain instead.", "info");
+      return;
+    }
+    setPaying(c.id);
+    try {
+      const { txHash, onchainId } = await createDeal(escrowCfg, seller, c.price, c.id);
+      await api.post("/escrow/deals", { ref: c.id, title: c.title, seller, amount: c.price, onchain_id: onchainId, tx_hash: txHash });
+      push("Funds locked in escrow! View it in the Escrow Center.", "success");
+      navigate("/escrow");
+    } catch (e) {
+      push(e?.reason || e?.message || "Escrow deposit failed", "error");
+    }
+    setPaying(null);
+  };
 
   if (!items) return <PageLoader />;
 
@@ -74,8 +109,8 @@ export default function Classifieds() {
               </div>
               <span className="font-mono text-gold">{c.price} {c.currency}</span>
             </div>
-            <button onClick={() => push("Request sent — escrow will hold funds until both parties confirm.", "info")} className="btn-ghost rounded-xl w-full py-2.5 mt-4 text-sm" data-testid="classified-contact-button">
-              Request via Escrow
+            <button onClick={() => payEscrow(c)} disabled={paying === c.id} className="btn-ghost rounded-xl w-full py-2.5 mt-4 text-sm flex items-center justify-center gap-2" data-testid="classified-contact-button">
+              <Lock className="w-4 h-4 text-gold" /> {paying === c.id ? "Locking funds…" : "Pay via Escrow"}
             </button>
           </motion.div>
         ))}

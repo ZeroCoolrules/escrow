@@ -118,6 +118,20 @@ class WithdrawReq(BaseModel):
     amount: float
 
 
+class EscrowDealReq(BaseModel):
+    ref: str
+    title: str = ""
+    seller: str
+    amount: float
+    onchain_id: Optional[int] = None
+    tx_hash: Optional[str] = None
+
+
+class EscrowStateReq(BaseModel):
+    state: str
+    tx_hash: Optional[str] = None
+
+
 class AIMatchReq(BaseModel):
     preferences: str
 
@@ -684,6 +698,56 @@ async def send_message_stream(match_id: str, body: CommentReq, address: str = De
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
                                       "Connection": "keep-alive"})
+
+
+@api.get("/escrow/config")
+async def escrow_config():
+    import pathlib
+    f = pathlib.Path(__file__).parent / "escrow_deployment.json"
+    if f.exists():
+        d = json.loads(f.read_text())
+        return {"deployed": True, "address": d["address"], "abi": d["abi"],
+                "chainId": d.get("chainId", 11155111)}
+    return {"deployed": False, "chainId": 11155111}
+
+
+@api.post("/escrow/deals")
+async def create_escrow_deal(body: EscrowDealReq, address: str = Depends(get_current_address)):
+    doc = {"id": new_id(), "ref": body.ref, "title": body.title, "buyer": address,
+           "seller": body.seller.lower(), "amount": body.amount, "currency": "ETH",
+           "onchain_id": body.onchain_id, "tx_hash": body.tx_hash, "state": "Awaiting",
+           "buyer_confirmed": False, "seller_confirmed": False, "created_at": now_iso()}
+    await db.escrow_deals.insert_one(dict(doc))
+    return clean(doc)
+
+
+@api.get("/escrow/deals")
+async def list_escrow_deals(address: str = Depends(get_current_address)):
+    out = []
+    async for d in db.escrow_deals.find({"$or": [{"buyer": address}, {"seller": address}]}).sort("created_at", -1):
+        out.append(clean(d))
+    return out
+
+
+@api.patch("/escrow/deals/{deal_id}")
+async def update_escrow_deal(deal_id: str, body: EscrowStateReq, address: str = Depends(get_current_address)):
+    deal = await db.escrow_deals.find_one({"id": deal_id})
+    if not deal:
+        raise HTTPException(404, "Deal not found")
+    if address not in (deal["buyer"], deal["seller"]):
+        raise HTTPException(403, "Not a party to this deal")
+    updates = {"state": body.state}
+    if body.state in ("Released", "Refunded"):
+        pass
+    else:
+        if address == deal["buyer"]:
+            updates["buyer_confirmed"] = True
+        if address == deal["seller"]:
+            updates["seller_confirmed"] = True
+    if body.tx_hash:
+        updates["last_tx"] = body.tx_hash
+    await db.escrow_deals.update_one({"id": deal_id}, {"$set": updates})
+    return clean(await db.escrow_deals.find_one({"id": deal_id}))
 
 
 @api.get("/")
