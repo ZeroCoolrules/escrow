@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { BrowserProvider } from "ethers";
 import api from "../lib/api";
 import { useToast } from "../components/Toast";
 import { useWallet } from "../context/WalletContext";
 import { PageLoader, SectionHeader, shortAddr } from "../components/common";
-import { Copy, Droplets, ArrowDownRight, ArrowUpRight, Package, Save, Coins, Banknote } from "lucide-react";
+import { Copy, Droplets, ArrowDownRight, ArrowUpRight, Package, Save, Coins, Banknote, BadgeCheck, ShieldCheck } from "lucide-react";
 
 const TOKENS = [
   { key: "ETH", label: "Ethereum", color: "text-cyan" },
@@ -20,8 +21,27 @@ export default function WalletVault() {
   const [profile, setProfile] = useState({ name: "", city: "", bio: "" });
   const [saving, setSaving] = useState(false);
   const [withdrawing, setWithdrawing] = useState(null);
-  const [aw, setAw] = useState({ enabled: false, currency: "ETH", threshold: 1 });
+  const [aw, setAw] = useState({ enabled: false, mode: "threshold", currency: "ETH", threshold: 1 });
   const [savingAw, setSavingAw] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+
+  const verify = async () => {
+    setVerifying(true);
+    try {
+      let payload = {};
+      if (window.ethereum) {
+        const { data: n } = await api.get("/creators/verify/nonce");
+        const provider = new BrowserProvider(window.ethereum);
+        const signer = await provider.getSigner();
+        const sig = await signer.signMessage(n.message);
+        payload = { signature: sig };
+      }
+      const { data } = await api.post("/creators/verify", payload);
+      setUser(data);
+      push("You're verified! Gold checkmark unlocked.", "success");
+    } catch (e) { push(e?.response?.data?.detail || e?.message || "Verification failed", "error"); }
+    setVerifying(false);
+  };
 
   const load = async () => setData((await api.get("/wallet")).data);
   useEffect(() => { load(); }, []);
@@ -86,6 +106,23 @@ export default function WalletVault() {
         </button>
       </div>
 
+      <div className="glass gold-border rounded-2xl p-5 mb-6 flex items-center justify-between gap-4 flex-wrap" data-testid="verification-panel">
+        <div className="flex items-center gap-3">
+          <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${user?.verified ? "bg-cyan/15 border border-cyan/30" : "bg-gold/10 border border-gold/25"}`}>
+            {user?.verified ? <BadgeCheck className="w-5 h-5 text-cyan" /> : <ShieldCheck className="w-5 h-5 text-gold" />}
+          </div>
+          <div>
+            <p className="font-semibold flex items-center gap-2">Creator Verification {user?.verified && <span className="text-cyan text-xs">· Verified</span>}</p>
+            <p className="text-xs text-slate-400 mt-0.5">{user?.verified ? "Your wallet is verified — you carry the gold checkmark that boosts buyer trust." : "Prove you own this wallet to earn a trust-boosting checkmark on your profile & listings."}</p>
+          </div>
+        </div>
+        {!user?.verified && (
+          <button onClick={verify} disabled={verifying} className="btn-gold rounded-full px-5 py-2.5 flex items-center gap-2 text-sm" data-testid="verify-creator-button">
+            <BadgeCheck className="w-4 h-4" /> {verifying ? "Verifying…" : "Get Verified"}
+          </button>
+        )}
+      </div>
+
       <div className="grid sm:grid-cols-3 gap-4 mb-8">
         {TOKENS.map((t) => (
           <motion.div key={t.key} initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} className="glass gold-border rounded-2xl p-5" data-testid={`balance-${t.key}`}>
@@ -138,20 +175,33 @@ export default function WalletVault() {
             </button>
           </div>
           {aw.enabled && (
-            <div className="flex items-end gap-3 mt-4 flex-wrap">
-              <div>
-                <label className="text-xs text-slate-500 font-mono">Currency</label>
-                <select value={aw.currency} onChange={(e) => setAw({ ...aw, currency: e.target.value })} className="block bg-black/30 rounded-xl px-3 py-2 mt-1 outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-currency">
-                  {["ETH", "USDT", "VELVET"].map((c) => <option key={c} className="bg-panel">{c}</option>)}
-                </select>
+            <div className="mt-4 space-y-4">
+              <div className="flex gap-2">
+                {[{ id: "threshold", label: "At threshold" }, { id: "daily", label: "Daily" }, { id: "weekly", label: "Weekly" }].map((m) => (
+                  <button key={m.id} onClick={() => setAw({ ...aw, mode: m.id })} className={`px-4 py-1.5 rounded-full text-xs transition-all ${aw.mode === m.id ? "btn-gold" : "btn-ghost"}`} data-testid={`auto-payout-mode-${m.id}`}>
+                    {m.label}
+                  </button>
+                ))}
               </div>
-              <div>
-                <label className="text-xs text-slate-500 font-mono">Threshold</label>
-                <input type="number" step="0.01" value={Number.isFinite(aw.threshold) ? aw.threshold : ""} onChange={(e) => setAw({ ...aw, threshold: e.target.value === "" ? "" : parseFloat(e.target.value) })} className="block w-28 bg-black/30 rounded-xl px-3 py-2 mt-1 font-mono outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-threshold" />
+              <div className="flex items-end gap-3 flex-wrap">
+                <div>
+                  <label className="text-xs text-slate-500 font-mono">Currency</label>
+                  <select value={aw.currency} onChange={(e) => setAw({ ...aw, currency: e.target.value })} className="block bg-black/30 rounded-xl px-3 py-2 mt-1 outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-currency">
+                    {["ETH", "USDT", "VELVET"].map((c) => <option key={c} className="bg-panel">{c}</option>)}
+                  </select>
+                </div>
+                {aw.mode === "threshold" ? (
+                  <div>
+                    <label className="text-xs text-slate-500 font-mono">Threshold</label>
+                    <input type="number" step="0.01" value={Number.isFinite(aw.threshold) ? aw.threshold : ""} onChange={(e) => setAw({ ...aw, threshold: e.target.value === "" ? "" : parseFloat(e.target.value) })} className="block w-28 bg-black/30 rounded-xl px-3 py-2 mt-1 font-mono outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-threshold" />
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 pb-2 max-w-xs">Earnings in {aw.currency} auto-withdraw to your wallet every {aw.mode === "daily" ? "24 hours" : "7 days"}.</p>
+                )}
+                <button onClick={() => saveAutoWithdraw({ ...aw, enabled: true })} disabled={savingAw} className="btn-gold rounded-xl px-5 py-2 text-sm" data-testid="auto-payout-save">
+                  {savingAw ? "Saving…" : "Save"}
+                </button>
               </div>
-              <button onClick={() => saveAutoWithdraw({ ...aw, enabled: true })} disabled={savingAw} className="btn-gold rounded-xl px-5 py-2 text-sm" data-testid="auto-payout-save">
-                {savingAw ? "Saving…" : "Save"}
-              </button>
             </div>
           )}
         </div>

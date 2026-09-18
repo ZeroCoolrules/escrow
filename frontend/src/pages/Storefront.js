@@ -3,7 +3,8 @@ import { useParams, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import api from "../lib/api";
 import { PageLoader, VerifiedBadge, shortAddr } from "../components/common";
-import { ArrowLeft, Store, Gavel, LayoutGrid, Star, Clock } from "lucide-react";
+import { ArrowLeft, Store, Gavel, LayoutGrid, Star, Clock, UserPlus, UserCheck } from "lucide-react";
+import { useToast } from "../components/Toast";
 
 const TABS = [
   { id: "posts", label: "Posts", icon: LayoutGrid },
@@ -14,10 +15,29 @@ const TABS = [
 export default function Storefront() {
   const { handle } = useParams();
   const navigate = useNavigate();
+  const { push } = useToast();
   const [data, setData] = useState(null);
   const [tab, setTab] = useState("posts");
+  const [following, setFollowing] = useState(false);
+  const [followers, setFollowers] = useState(0);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => { setData(null); api.get(`/creators/${encodeURIComponent(handle)}`).then((r) => setData(r.data)); }, [handle]);
+  useEffect(() => {
+    setData(null);
+    api.get(`/creators/${encodeURIComponent(handle)}`).then((r) => {
+      setData(r.data); setFollowing(r.data.is_following); setFollowers(r.data.followers);
+    });
+  }, [handle]);
+
+  const toggleFollow = async () => {
+    setBusy(true);
+    try {
+      const { data: res } = await api.post(`/creators/${encodeURIComponent(handle)}/follow`);
+      setFollowing(res.following); setFollowers(res.followers);
+      push(res.following ? `Following ${data.creator.name}` : `Unfollowed ${data.creator.name}`, res.following ? "success" : "info");
+    } catch { push("Action failed", "error"); }
+    setBusy(false);
+  };
 
   if (!data) return <PageLoader />;
   const c = data.creator;
@@ -36,12 +56,21 @@ export default function Storefront() {
           <div className="flex items-center gap-2 mt-4">
             <h1 className="font-display text-3xl font-extrabold">{c.name}</h1>
             <VerifiedBadge show={c.verified} />
+            <button
+              onClick={toggleFollow}
+              disabled={busy}
+              className={`ml-auto rounded-full px-5 py-2 text-sm flex items-center gap-2 ${following ? "btn-ghost" : "btn-gold"}`}
+              data-testid="storefront-follow-button"
+            >
+              {following ? <><UserCheck className="w-4 h-4" /> Following</> : <><UserPlus className="w-4 h-4" /> Follow</>}
+            </button>
           </div>
           {c.address && <p className="font-mono text-xs text-slate-500 mt-1">{shortAddr(c.address)}</p>}
           {c.city && !isAddr && <p className="text-slate-400 text-sm mt-1">{c.city}</p>}
           {c.bio && <p className="text-slate-300 mt-3 max-w-xl">{c.bio}</p>}
           <div className="flex flex-wrap gap-2 mt-3">{(c.tags || []).map((t) => <span key={t} className="tag-chip">{t}</span>)}</div>
           <div className="flex gap-6 mt-5">
+            <div><span className="font-display text-xl font-bold gold-text">{followers}</span> <span className="text-slate-500 text-sm">followers</span></div>
             <div><span className="font-display text-xl font-bold gold-text">{data.stats.posts}</span> <span className="text-slate-500 text-sm">posts</span></div>
             <div><span className="font-display text-xl font-bold gold-text">{data.stats.listings}</span> <span className="text-slate-500 text-sm">listings</span></div>
             <div><span className="font-display text-xl font-bold gold-text">{data.stats.auctions}</span> <span className="text-slate-500 text-sm">auctions</span></div>

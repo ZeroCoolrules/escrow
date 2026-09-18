@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useWallet } from "../context/WalletContext";
+import api from "../lib/api";
 import { shortAddr } from "./common";
 import { Wallet2, LogOut, Bell, Gem, Menu } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -7,8 +8,30 @@ import { useNavigate } from "react-router-dom";
 export default function Header({ onMenu }) {
   const { user, address, connect, disconnect, connecting } = useWallet();
   const [open, setOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifs, setNotifs] = useState([]);
+  const [unread, setUnread] = useState(0);
   const navigate = useNavigate();
   const bal = user?.balances || {};
+
+  const loadNotifs = useCallback(async () => {
+    if (!address) return;
+    try { const { data } = await api.get("/notifications"); setNotifs(data.notifications); setUnread(data.unread); } catch {}
+  }, [address]);
+
+  useEffect(() => {
+    if (!address) return;
+    loadNotifs();
+    const t = setInterval(loadNotifs, 20000);
+    return () => clearInterval(t);
+  }, [address, loadNotifs]);
+
+  const openNotifs = async () => {
+    setNotifOpen((o) => !o);
+    if (!notifOpen && unread > 0) {
+      try { await api.post("/notifications/read"); setUnread(0); } catch {}
+    }
+  };
 
   return (
     <header className="sticky top-0 z-40 glass border-b border-white/10">
@@ -41,9 +64,35 @@ export default function Header({ onMenu }) {
                 <span className="w-px h-3 bg-white/10" />
                 <span className="font-mono text-xs text-slate-300">{Math.round(bal.VELVET ?? 0)} VLT</span>
               </div>
-              <button className="text-slate-400 hover:text-gold transition-colors" data-testid="notifications-button">
-                <Bell className="w-5 h-5" />
-              </button>
+              <div className="relative">
+                <button onClick={openNotifs} className="text-slate-400 hover:text-gold transition-colors relative" data-testid="notifications-button">
+                  <Bell className="w-5 h-5" />
+                  {unread > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 bg-crimson text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center" data-testid="notifications-badge">
+                      {unread > 9 ? "9+" : unread}
+                    </span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div className="absolute right-0 mt-3 w-80 glass gold-border rounded-xl overflow-hidden z-50" data-testid="notifications-panel">
+                    <div className="px-4 py-3 border-b border-white/10 font-display font-bold text-sm">Notifications</div>
+                    <div className="max-h-96 overflow-auto no-scrollbar">
+                      {notifs.length === 0 && <p className="px-4 py-6 text-sm text-slate-500 text-center">No notifications yet.</p>}
+                      {notifs.map((n) => (
+                        <button
+                          key={n.id}
+                          onClick={() => { setNotifOpen(false); if (n.link) navigate(n.link); }}
+                          className={`w-full text-left px-4 py-3 border-b border-white/5 hover:bg-white/5 transition-colors ${!n.read ? "bg-gold/5" : ""}`}
+                          data-testid="notification-item"
+                        >
+                          <p className="text-sm text-slate-200">{n.text}</p>
+                          <p className="text-[10px] text-slate-500 font-mono mt-1">{new Date(n.created_at).toLocaleString()}</p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
               <div className="relative">
                 <button
                   onClick={() => setOpen((o) => !o)}

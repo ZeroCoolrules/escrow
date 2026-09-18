@@ -120,8 +120,13 @@ class WithdrawReq(BaseModel):
 
 class AutoWithdrawReq(BaseModel):
     enabled: bool
+    mode: str = "threshold"
     currency: str = "ETH"
     threshold: float = 1.0
+
+
+class VerifyCreatorReq(BaseModel):
+    signature: Optional[str] = None
 
 
 class EscrowDealReq(BaseModel):
@@ -177,7 +182,8 @@ async def ensure_user(address: str):
             "verified": False,
             "balances": dict(DEFAULT_BALANCES),
             "earnings": {"ETH": 0.35, "USDT": 120.0, "VELVET": 400.0},
-            "auto_withdraw": {"enabled": False, "currency": "ETH", "threshold": 1.0},
+            "auto_withdraw": {"enabled": False, "mode": "threshold", "currency": "ETH",
+                              "threshold": 1.0, "last_payout": None},
             "created_at": now_iso(),
         }
         await db.users.insert_one(doc)
@@ -237,17 +243,54 @@ async def _do_withdraw(address: str, currency: str, amount: float, auto: bool = 
 
 async def maybe_auto_withdraw(address: str):
     user = await db.users.find_one({"address": address})
+    if not user:
+        return
     cfg = user.get("auto_withdraw") or {}
     if not cfg.get("enabled"):
         return
     cur = cfg.get("currency", "ETH")
-    thr = float(cfg.get("threshold", 0) or 0)
+    mode = cfg.get("mode", "threshold")
     available = (user.get("earnings") or {}).get(cur, 0)
-    if thr > 0 and available >= thr:
+    if available <= 0:
+        return
+    due = False
+    if mode == "threshold":
+        thr = float(cfg.get("threshold", 0) or 0)
+        due = thr > 0 and available >= thr
+    elif mode in ("daily", "weekly"):
+        interval = 86400 if mode == "daily" else 604800
+        last = cfg.get("last_payout")
+        if not last:
+            due = False  # clock starts now; first payout after one interval
+        else:
+            try:
+                elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds()
+                due = elapsed >= interval
+            except Exception:
+                due = False
+    if due:
         try:
             await _do_withdraw(address, cur, available, auto=True)
+            cfg["last_payout"] = now_iso()
+            await db.users.update_one({"address": address}, {"$set": {"auto_withdraw": cfg}})
         except HTTPException:
             pass
+
+
+async def notify(to_address: str, ntype: str, text: str, link: str = "", actor: str = ""):
+    if not to_address:
+        return
+    await db.notifications.insert_one({
+        "id": new_id(), "to": to_address.lower(), "type": ntype, "text": text,
+        "link": link, "actor": actor, "read": False, "created_at": now_iso(),
+    })
+
+
+async def notify_followers(author_address: str, author_name: str, text: str, link: str):
+    if not author_address:
+        return
+    async for f in db.follows.find({"target": author_address.lower()}):
+        await notify(f["follower"], "content", text, link, author_name)
 
 
 # ----------------------- Auth -----------------------
@@ -307,6 +350,42 @@ async def update_profile(body: ProfileUpdate, address: str = Depends(get_current
     updates = {k: v for k, v in body.dict().items() if v is not None}
     if updates:
         await db.users.update_one({"address": address}, {"$set": updates})
+    return await get_user(address)
+
+
+@api.get("/creators/verify/nonce")
+async def creator_verify_nonce(address: str = Depends(get_current_address)):
+    nonce = secrets.token_hex(16)
+    msg = (f"Verify you own this wallet to earn the VelvetVault gold checkmark.\n\n"
+           f"Wallet: {address}\nNonce: {nonce}")
+    await db.nonces.update_one({"address": f"verify:{address}"},
+                               {"$set": {"address": f"verify:{address}", "nonce": nonce,
+                                         "message": msg, "created_at": now_iso()}}, upsert=True)
+    return {"message": msg}
+
+
+@api.post("/creators/verify")
+async def creator_verify(body: VerifyCreatorReq, address: str = Depends(get_current_address)):
+    user = await db.users.find_one({"address": address})
+    is_demo = user.get("is_demo", False)
+    if body.signature:
+        rec = await db.nonces.find_one({"address": f"verify:{address}"})
+        if not rec:
+            raise HTTPException(400, "Request a verification nonce first")
+        try:
+            recovered = recover_address(rec["message"], body.signature)
+        except Exception:
+            raise HTTPException(401, "Signature verification failed")
+        if recovered.lower() != address:
+            raise HTTPException(401, "Signature does not match wallet")
+        await db.nonces.delete_one({"address": f"verify:{address}"})
+    elif not is_demo:
+        raise HTTPException(400, "A wallet signature is required to verify")
+    await db.users.update_one({"address": address}, {"$set": {"verified": True}})
+    # Reflect on this creator's existing content.
+    name = user.get("name")
+    await db.posts.update_many({"author_address": address}, {"$set": {"verified": True}})
+    await db.marketplace.update_many({"seller_address": address}, {"$set": {"verified": True}})
     return await get_user(address)
 
 
@@ -405,6 +484,7 @@ async def create_post(body: PostReq, address: str = Depends(get_current_address)
         "tips": 0.0, "comments": [], "created_at": now_iso(),
     }
     await db.posts.insert_one(dict(doc))
+    await notify_followers(address, user["name"], f"{user['name']} shared a new post", "/feed")
     return clean(doc)
 
 
@@ -460,6 +540,7 @@ async def create_listing(body: ListingReq, address: str = Depends(get_current_ad
     doc = {"id": new_id(), **body.dict(), "seller": user["name"], "seller_address": address,
            "rating": 5.0, "verified": user.get("verified", False), "created_at": now_iso()}
     await db.marketplace.insert_one(dict(doc))
+    await notify_followers(address, user["name"], f"{user['name']} listed \"{body.title}\"", "/marketplace")
     return clean(doc)
 
 
@@ -529,23 +610,45 @@ async def create_classified(body: ClassifiedReq, address: str = Depends(get_curr
            "verified": user.get("verified", False), "poster": user["name"],
            "poster_address": address, "created_at": now_iso()}
     await db.classifieds.insert_one(dict(doc))
+    await notify_followers(address, user["name"], f"{user['name']} posted a classified: \"{body.title}\"", "/classifieds")
     return clean(doc)
 
 
 # ----------------------- Adult Store -----------------------
 @api.get("/store")
-async def get_store(category: str = "", q: str = "", skip: int = 0, limit: int = 24):
+async def get_store(category: str = "", q: str = "", manufacturer: str = "", sort: str = "", skip: int = 0, limit: int = 24):
     query = {}
     if category and category != "All":
         query["category"] = category
+    if manufacturer and manufacturer != "All":
+        query["manufacturer"] = manufacturer
     if q:
-        query["title"] = {"$regex": re.escape(q), "$options": "i"}
+        query["$or"] = [{"title": {"$regex": re.escape(q), "$options": "i"}},
+                        {"manufacturer": {"$regex": re.escape(q), "$options": "i"}}]
+    sort_map = {
+        "price_asc": [("price", 1)],
+        "price_desc": [("price", -1)],
+        "manufacturer": [("manufacturer", 1), ("title", 1)],
+        "name": [("title", 1)],
+    }
+    order = sort_map.get(sort, [("created_at", -1)])
     total = await db.store.count_documents(query)
     out = []
-    cursor = db.store.find(query).skip(int(skip)).limit(min(int(limit), 60))
+    cursor = db.store.find(query).sort(order).skip(int(skip)).limit(min(int(limit), 60))
     async for s in cursor:
         out.append(clean(s))
     return {"items": out, "total": total, "skip": skip, "limit": limit}
+
+
+@api.get("/store/manufacturers")
+async def store_manufacturers():
+    pipeline = [{"$group": {"_id": "$manufacturer", "count": {"$sum": 1}}},
+                {"$sort": {"count": -1}}, {"$limit": 60}]
+    out = []
+    async for m in db.store.aggregate(pipeline):
+        if m["_id"]:
+            out.append({"name": m["_id"], "count": m["count"]})
+    return {"manufacturers": out}
 
 
 @api.get("/store/categories")
@@ -575,6 +678,7 @@ async def store_buy(body: BuyReq, address: str = Depends(get_current_address)):
 # ----------------------- Wallet -----------------------
 @api.get("/wallet")
 async def get_wallet(address: str = Depends(get_current_address)):
+    await maybe_auto_withdraw(address)  # process any due scheduled payout on access
     user = await get_user(address)
     txs = []
     async for t in db.transactions.find({"address": address}).sort("created_at", -1).limit(30):
@@ -587,7 +691,7 @@ async def get_wallet(address: str = Depends(get_current_address)):
         withdrawals.append(clean(w))
     return {"balances": user.get("balances", DEFAULT_BALANCES),
             "earnings": user.get("earnings", {}),
-            "auto_withdraw": user.get("auto_withdraw", {"enabled": False, "currency": "ETH", "threshold": 1.0}),
+            "auto_withdraw": user.get("auto_withdraw", {"enabled": False, "mode": "threshold", "currency": "ETH", "threshold": 1.0, "last_payout": None}),
             "transactions": txs, "orders": orders, "withdrawals": withdrawals}
 
 
@@ -601,11 +705,17 @@ async def withdraw(body: WithdrawReq, address: str = Depends(get_current_address
 async def set_auto_withdraw(body: AutoWithdrawReq, address: str = Depends(get_current_address)):
     if body.currency not in ("ETH", "USDT", "VELVET"):
         raise HTTPException(400, "Invalid currency")
-    if body.threshold <= 0:
-        raise HTTPException(400, "Threshold must be greater than zero")
-    cfg = {"enabled": body.enabled, "currency": body.currency, "threshold": body.threshold}
+    if body.mode not in ("threshold", "daily", "weekly"):
+        raise HTTPException(400, "Invalid mode")
+    import math
+    if body.mode == "threshold" and (body.threshold <= 0 or not math.isfinite(body.threshold)):
+        raise HTTPException(400, "Threshold must be a positive number")
+    existing = (await db.users.find_one({"address": address})).get("auto_withdraw") or {}
+    cfg = {"enabled": body.enabled, "mode": body.mode, "currency": body.currency,
+           "threshold": body.threshold,
+           "last_payout": now_iso() if body.mode in ("daily", "weekly") and body.enabled else existing.get("last_payout")}
     await db.users.update_one({"address": address}, {"$set": {"auto_withdraw": cfg}})
-    if body.enabled:
+    if body.enabled and body.mode == "threshold":
         await maybe_auto_withdraw(address)
     user = await get_user(address)
     return {"auto_withdraw": user.get("auto_withdraw"), "earnings": user.get("earnings")}
@@ -799,7 +909,7 @@ async def update_escrow_deal(deal_id: str, body: EscrowStateReq, address: str = 
 
 
 @api.get("/creators/{handle}")
-async def get_creator(handle: str):
+async def get_creator(handle: str, viewer: Optional[str] = Depends(get_optional_address)):
     h = handle.strip()
     hl = h.lower()
     # Resolve creator profile: by wallet address, else by display name from seeded profiles.
@@ -812,6 +922,7 @@ async def get_creator(handle: str):
         prof = clean(p) if p else {"name": h, "bio": "", "photo": seed.IMG["p2"],
                                    "tags": [], "verified": False}
     name = prof.get("name", h)
+    target = prof.get("address") or f"name:{name}"
 
     posts = []
     async for x in db.posts.find({"$or": [{"author": name}, {"author_address": hl}]}).sort("created_at", -1):
@@ -826,9 +937,57 @@ async def get_creator(handle: str):
     async for x in db.classifieds.find({"$or": [{"poster": name}, {"poster_address": hl}]}).sort("created_at", -1):
         classifieds.append(clean(x))
 
-    return {"creator": prof, "posts": posts, "listings": listings,
+    followers = await db.follows.count_documents({"target": target})
+    is_following = bool(viewer and await db.follows.find_one({"target": target, "follower": viewer}))
+
+    return {"creator": prof, "handle": h, "target": target, "posts": posts, "listings": listings,
             "auctions": auctions, "classifieds": classifieds,
-            "stats": {"posts": len(posts), "listings": len(listings), "auctions": len(auctions)}}
+            "is_following": is_following, "followers": followers,
+            "stats": {"posts": len(posts), "listings": len(listings), "auctions": len(auctions), "followers": followers}}
+
+
+@api.post("/creators/{handle}/follow")
+async def toggle_follow(handle: str, address: str = Depends(get_current_address)):
+    h = handle.strip()
+    hl = h.lower()
+    prof = await db.users.find_one({"address": hl})
+    name = prof["name"] if prof else h
+    target = (prof["address"] if prof else f"name:{name}")
+    existing = await db.follows.find_one({"target": target, "follower": address})
+    if existing:
+        await db.follows.delete_one({"target": target, "follower": address})
+        following = False
+    else:
+        await db.follows.insert_one({"id": new_id(), "target": target, "follower": address,
+                                     "handle": name, "created_at": now_iso()})
+        following = True
+        await notify(address, "follow", f"You're now following {name}. You'll be notified of new posts, listings & auctions.",
+                     f"/creator/{name}", name)
+    followers = await db.follows.count_documents({"target": target})
+    return {"following": following, "followers": followers}
+
+
+@api.get("/notifications")
+async def get_notifications(address: str = Depends(get_current_address)):
+    out = []
+    async for n in db.notifications.find({"to": address}).sort("created_at", -1).limit(50):
+        out.append(clean(n))
+    unread = await db.notifications.count_documents({"to": address, "read": False})
+    return {"notifications": out, "unread": unread}
+
+
+@api.post("/notifications/read")
+async def mark_notifications_read(address: str = Depends(get_current_address)):
+    await db.notifications.update_many({"to": address, "read": False}, {"$set": {"read": True}})
+    return {"ok": True}
+
+
+@api.get("/follows")
+async def my_follows(address: str = Depends(get_current_address)):
+    out = []
+    async for f in db.follows.find({"follower": address}).sort("created_at", -1):
+        out.append(clean(f))
+    return out
 
 
 @api.get("/")
