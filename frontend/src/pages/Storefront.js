@@ -34,6 +34,7 @@ export default function Storefront() {
     try {
       const { data: res } = await api.post(`/creators/${encodeURIComponent(handle)}/follow`);
       setFollowing(res.following); setFollowers(res.followers);
+      window.dispatchEvent(new Event("vv:notify-refresh"));
       push(res.following ? `Following ${data.creator.name}` : `Unfollowed ${data.creator.name}`, res.following ? "success" : "info");
     } catch { push("Action failed", "error"); }
     setBusy(false);

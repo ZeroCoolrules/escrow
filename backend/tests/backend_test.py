@@ -468,7 +468,7 @@ def test_creator_unknown(session):
     r = session.get(f"{API}/creators/NoSuchPersonZZZ123")
     assert r.status_code == 200
     d = r.json()
-    assert d["stats"] == {"posts": 0, "listings": 0, "auctions": 0}
+    assert d["stats"] == {"posts": 0, "listings": 0, "auctions": 0, "followers": 0}
     assert d["posts"] == [] and d["listings"] == [] and d["auctions"] == []
 
 
@@ -527,6 +527,150 @@ def test_auto_withdraw_invalid(session, auth):
     r2 = session.put(f"{API}/wallet/auto-withdraw",
                      json={"enabled": True, "currency": "ETH", "threshold": 0})
     assert r2.status_code == 400
+
+
+# --- Iteration 5: Store manufacturers + sort ---
+def test_store_manufacturers(session):
+    r = session.get(f"{API}/store/manufacturers")
+    assert r.status_code == 200
+    d = r.json()
+    assert "manufacturers" in d
+    ms = d["manufacturers"]
+    assert isinstance(ms, list) and len(ms) > 0
+    assert "name" in ms[0] and "count" in ms[0]
+    assert isinstance(ms[0]["count"], int) and ms[0]["count"] > 0
+    pytest.a_manufacturer = ms[0]["name"]
+
+
+def test_store_sort_price_asc(session):
+    r = session.get(f"{API}/store", params={"sort": "price_asc", "limit": 20})
+    assert r.status_code == 200
+    items = r.json()["items"]
+    prices = [i["price"] for i in items]
+    assert prices == sorted(prices)
+
+
+def test_store_sort_price_desc(session):
+    r = session.get(f"{API}/store", params={"sort": "price_desc", "limit": 20})
+    assert r.status_code == 200
+    items = r.json()["items"]
+    prices = [i["price"] for i in items]
+    assert prices == sorted(prices, reverse=True)
+
+
+def test_store_sort_name(session):
+    r = session.get(f"{API}/store", params={"sort": "name", "limit": 20})
+    assert r.status_code == 200
+    titles = [i["title"] for i in r.json()["items"]]
+    assert titles == sorted(titles)
+
+
+def test_store_manufacturer_filter(session):
+    m = pytest.a_manufacturer
+    r = session.get(f"{API}/store", params={"manufacturer": m, "limit": 20})
+    assert r.status_code == 200
+    items = r.json()["items"]
+    assert len(items) > 0
+    assert all(i.get("manufacturer") == m for i in items)
+
+
+# --- Verified Creators ---
+def test_verify_creator_demo_instant():
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    r = s.post(f"{API}/auth/demo", timeout=30); assert r.status_code == 200
+    tok = r.json()["token"]
+    s.headers.update({"Authorization": f"Bearer {tok}"})
+    me0 = s.get(f"{API}/auth/me").json()
+    assert me0.get("verified") in (False, None)
+    r = s.post(f"{API}/creators/verify", json={})
+    assert r.status_code == 200, r.text
+    assert r.json().get("verified") is True
+    me = s.get(f"{API}/auth/me").json()
+    assert me.get("verified") is True
+
+
+# --- Auto-Payout Schedule ---
+def test_auto_withdraw_weekly_persists():
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    r = s.post(f"{API}/auth/demo", timeout=30); assert r.status_code == 200
+    tok = r.json()["token"]
+    s.headers.update({"Authorization": f"Bearer {tok}"})
+    r = s.put(f"{API}/wallet/auto-withdraw",
+              json={"enabled": True, "currency": "ETH", "threshold": 0.5, "mode": "weekly"})
+    assert r.status_code == 200, r.text
+    aw = r.json()["auto_withdraw"]
+    assert aw["mode"] == "weekly"
+    assert aw["enabled"] is True
+    assert aw.get("last_payout")
+    # earnings shouldn't be zeroed for weekly on first save
+    w = s.get(f"{API}/wallet").json()
+    assert w["earnings"].get("ETH", 0) > 0
+    assert w["auto_withdraw"]["mode"] == "weekly"
+
+
+def test_auto_withdraw_daily_persists():
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    r = s.post(f"{API}/auth/demo", timeout=30); assert r.status_code == 200
+    s.headers.update({"Authorization": f"Bearer {r.json()['token']}"})
+    r = s.put(f"{API}/wallet/auto-withdraw",
+              json={"enabled": True, "currency": "USDT", "threshold": 10, "mode": "daily"})
+    assert r.status_code == 200
+    assert r.json()["auto_withdraw"]["mode"] == "daily"
+
+
+def test_auto_withdraw_invalid_mode(session, auth):
+    r = session.put(f"{API}/wallet/auto-withdraw",
+                    json={"enabled": True, "currency": "ETH", "threshold": 0.1, "mode": "monthly"})
+    assert r.status_code == 400
+
+
+# --- Follows + Notifications ---
+def test_follow_and_notifications_flow():
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    r = s.post(f"{API}/auth/demo", timeout=30); assert r.status_code == 200
+    s.headers.update({"Authorization": f"Bearer {r.json()['token']}"})
+
+    # Initial notifications should be empty
+    r0 = s.get(f"{API}/notifications")
+    assert r0.status_code == 200
+    n0 = r0.json()
+    assert "notifications" in n0 and "unread" in n0
+    initial_unread = n0["unread"]
+
+    # Follow Selene
+    r = s.post(f"{API}/creators/Selene/follow", json={})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["following"] is True
+    assert body["followers"] >= 1
+
+    # Notifications: unread should have grown by 1
+    r2 = s.get(f"{API}/notifications").json()
+    assert r2["unread"] == initial_unread + 1
+    assert any(n.get("type") == "follow" for n in r2["notifications"])
+
+    # Mark read
+    r3 = s.post(f"{API}/notifications/read", json={})
+    assert r3.status_code == 200
+    r4 = s.get(f"{API}/notifications").json()
+    assert r4["unread"] == 0
+
+    # Unfollow toggles
+    r5 = s.post(f"{API}/creators/Selene/follow", json={})
+    assert r5.status_code == 200
+    assert r5.json()["following"] is False
+
+
+def test_creator_followers_field(session, auth):
+    r = session.get(f"{API}/creators/Selene")
+    assert r.status_code == 200
+    d = r.json()
+    assert "followers" in d and "is_following" in d
+    assert isinstance(d["followers"], int)
 
 
 def test_escrow_patch_not_a_party(session, auth):

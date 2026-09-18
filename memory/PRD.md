@@ -34,9 +34,16 @@ Web3 dating platform using crypto for payments, part social media like Zora, wit
 
 ### 2026-06-18 (Next Action Items round 2)
 - **Seller Storefronts**: public creator page /creator/:handle with posts/listings/auctions tabs + stats; names link from Feed, Marketplace, Auctions (GET /api/creators/{handle})
-- **Withdraw Threshold**: creators enable auto-payout (currency + threshold); earnings auto-withdraw when threshold is hit (PUT /api/wallet/auto-withdraw + maybe_auto_withdraw on every earning)
-- **Escrow in Auctions**: "Secure booking with Escrow" on each auction wires the on-chain escrow flow (graceful pending state until contract deployed)
+- **Withdraw Threshold**: creators enable auto-payout (currency + threshold); earnings auto-withdraw when threshold is hit
+- **Escrow in Auctions**: "Secure booking with Escrow" on each auction wires the on-chain escrow flow (graceful pending state)
 - Tested: iteration_4 100% (47/47 backend)
+
+### 2026-06-19 (Next Action Items round 3)
+- **Store UX**: smaller product cards (up to 6 cols), manufacturer filter + sort (price/name/manufacturer) — GET /api/store/manufacturers, /store sort+manufacturer params
+- **Verified Creators**: wallet-signature verification (demo users instant) earns gold checkmark — /api/creators/verify(/nonce); reflected on profile + content
+- **Payout Schedule**: auto-payout modes threshold / daily / weekly (time-based, processed on /wallet access + background) 
+- **Storefront Follows + Notifications**: follow/unfollow creators; follower fan-out on new post/listing/classified; header bell with unread badge + panel (/api/creators/{h}/follow, /api/notifications)
+- Tested: iteration_5 100% (58/58 backend)
 
 ## BLOCKED / Needs User Action
 - **Escrow deployment**: user provided a wallet ADDRESS (0xe6B5...22CB), not a 64-hex private key, and it's unfunded.

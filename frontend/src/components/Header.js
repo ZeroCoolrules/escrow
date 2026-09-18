@@ -23,7 +23,9 @@ export default function Header({ onMenu }) {
     if (!address) return;
     loadNotifs();
     const t = setInterval(loadNotifs, 20000);
-    return () => clearInterval(t);
+    const onRefresh = () => loadNotifs();
+    window.addEventListener("vv:notify-refresh", onRefresh);
+    return () => { clearInterval(t); window.removeEventListener("vv:notify-refresh", onRefresh); };
   }, [address, loadNotifs]);
 
   const openNotifs = async () => {
