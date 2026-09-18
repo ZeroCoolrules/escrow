@@ -147,7 +147,7 @@ export default function WalletVault() {
               </div>
               <div>
                 <label className="text-xs text-slate-500 font-mono">Threshold</label>
-                <input type="number" step="0.01" value={aw.threshold} onChange={(e) => setAw({ ...aw, threshold: parseFloat(e.target.value) })} className="block w-28 bg-black/30 rounded-xl px-3 py-2 mt-1 font-mono outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-threshold" />
+                <input type="number" step="0.01" value={Number.isFinite(aw.threshold) ? aw.threshold : ""} onChange={(e) => setAw({ ...aw, threshold: e.target.value === "" ? "" : parseFloat(e.target.value) })} className="block w-28 bg-black/30 rounded-xl px-3 py-2 mt-1 font-mono outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-threshold" />
               </div>
               <button onClick={() => saveAutoWithdraw({ ...aw, enabled: true })} disabled={savingAw} className="btn-gold rounded-xl px-5 py-2 text-sm" data-testid="auto-payout-save">
                 {savingAw ? "Saving…" : "Save"}

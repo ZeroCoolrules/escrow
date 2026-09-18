@@ -451,6 +451,84 @@ def test_escrow_deal_create_list_patch(session, auth):
     assert updated.get("last_tx", "").startswith("0x")
 
 
+# --- Seller Storefronts ---
+def test_creator_selene(session):
+    r = session.get(f"{API}/creators/Selene")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert "creator" in d and "posts" in d and "listings" in d and "auctions" in d
+    assert "stats" in d and "classifieds" in d
+    stats = d["stats"]
+    assert stats["posts"] >= 1, f"expected Selene to have posts>=1, got {stats}"
+    assert stats["listings"] >= 1, f"expected Selene to have listings>=1, got {stats}"
+    assert stats["auctions"] >= 1, f"expected Selene to have auctions>=1, got {stats}"
+
+
+def test_creator_unknown(session):
+    r = session.get(f"{API}/creators/NoSuchPersonZZZ123")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["stats"] == {"posts": 0, "listings": 0, "auctions": 0}
+    assert d["posts"] == [] and d["listings"] == [] and d["auctions"] == []
+
+
+# --- Auto-withdraw threshold ---
+def test_auto_withdraw_triggers_immediate(session):
+    # fresh demo user to have clean seeded earnings (ETH 0.35)
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    r = s.post(f"{API}/auth/demo", timeout=30); assert r.status_code == 200
+    tok = r.json()["token"]
+    s.headers.update({"Authorization": f"Bearer {tok}"})
+
+    w0 = s.get(f"{API}/wallet").json()
+    eth_earn = w0.get("earnings", {}).get("ETH", 0)
+    assert eth_earn >= 0.3, f"expected seeded ETH earnings >=0.3, got {eth_earn}"
+
+    r = s.put(f"{API}/wallet/auto-withdraw",
+              json={"enabled": True, "currency": "ETH", "threshold": 0.3})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["auto_withdraw"]["enabled"] is True
+    assert body["auto_withdraw"]["currency"] == "ETH"
+    assert body["auto_withdraw"]["threshold"] == 0.3
+    # immediate payout
+    assert body["earnings"].get("ETH", 0) == 0 or abs(body["earnings"]["ETH"]) < 1e-6
+
+    # verify withdrawal row persisted with auto=true
+    w = s.get(f"{API}/wallet").json()
+    assert w["earnings"].get("ETH", 0) == 0 or abs(w["earnings"]["ETH"]) < 1e-6
+    autos = [x for x in w["withdrawals"] if x.get("auto") and x["currency"] == "ETH"]
+    assert autos, "expected an auto-payout withdrawal row"
+
+
+def test_auto_withdraw_high_threshold_no_payout(session):
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    r = s.post(f"{API}/auth/demo", timeout=30); assert r.status_code == 200
+    tok = r.json()["token"]
+    s.headers.update({"Authorization": f"Bearer {tok}"})
+    w0 = s.get(f"{API}/wallet").json()
+    eth_earn = w0.get("earnings", {}).get("ETH", 0)
+    assert eth_earn > 0
+
+    r = s.put(f"{API}/wallet/auto-withdraw",
+              json={"enabled": True, "currency": "ETH", "threshold": eth_earn + 10})
+    assert r.status_code == 200
+    body = r.json()
+    # earnings should be unchanged
+    assert abs(body["earnings"].get("ETH", 0) - eth_earn) < 1e-6
+
+
+def test_auto_withdraw_invalid(session, auth):
+    r = session.put(f"{API}/wallet/auto-withdraw",
+                    json={"enabled": True, "currency": "BTC", "threshold": 0.1})
+    assert r.status_code == 400
+    r2 = session.put(f"{API}/wallet/auto-withdraw",
+                     json={"enabled": True, "currency": "ETH", "threshold": 0})
+    assert r2.status_code == 400
+
+
 def test_escrow_patch_not_a_party(session, auth):
     # Craft a deal where demo user is neither buyer nor seller by creating one then hitting with fresh session
     # Simpler: PATCH a random id -> 404

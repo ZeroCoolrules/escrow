@@ -1,0 +1,34 @@
+{
+  "summary": "Iteration 4 tested 3 new features (Seller Storefronts, Withdraw Threshold auto-payout, Auction Escrow graceful) + regressions. Backend: added 5 new pytest tests (creator_selene, creator_unknown, auto_withdraw_triggers_immediate, auto_withdraw_high_threshold_no_payout, auto_withdraw_invalid). Full backend suite = 47 passed / 1 skipped (pre-existing insufficient-balance placeholder). Frontend: Feed feed-author-link -> /creator/<name> shows storefront-header + posts/listings/auctions tabs and storefront-back-button returns to /feed. Marketplace marketplace-seller-link and Auctions auction-host-link both open the correct storefront. Auctions auction-escrow-button gracefully shows an info toast ('On-chain escrow is being activated - deployer wallet needs Sepolia funds') and keeps URL on /auctions with no crash / no wallet call. My Vault (/wallet) shows auto-payout-settings; enabling auto-payout-toggle reveals currency (ETH), threshold (0.2) and Save; saving with 0.2 immediately drops ETH earnings 0.35->0, adds an auto=true withdrawal row visible in UI (withdrawal-row).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "WalletVault Auto-Payout threshold input", "issue": "React console warning 'Received NaN for the value attribute' on first render — likely defaultValue is NaN before wallet data loads. Non-blocking.", "selector": "[data-testid=\"auto-payout-threshold\"]", "priority": "LOW"},
+      {"component": "WalletVault auto-payout save toast", "issue": "Two identical 'Auto-payout enabled' toasts appear on save (likely fired from both saveAutoWithdraw() success and a follow-up wallet refetch).", "selector": "[data-testid=\"auto-payout-save\"]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "General", "issues": ["Pre-existing React Router v6->v7 future-flag warnings (informational)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/backend_test.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Optional: initialize auto-payout threshold input state with a numeric default (e.g., 0 or empty string) to remove NaN console warning.",
+    "Optional: dedupe the auto-payout enabled toast (fire only once from saveAutoWithdraw)."
+  ],
+  "critical_code_review_comments": [
+    "server.py maybe_auto_withdraw swallows HTTPException silently — if credit_earnings triggers it and the withdraw fails, the earning is still credited but no signal to caller. Consider logging the failure.",
+    "server.py credit_earnings + maybe_auto_withdraw perform a non-atomic read-modify-write on user.earnings; two concurrent credits could race and under-count auto-payout balance (pre-existing bug on adjust_balance too).",
+    "server.py PUT /wallet/auto-withdraw accepts arbitrary threshold size — should probably cap or type-check via Pydantic to reject non-finite / negative values (currently only <=0 rejected, NaN/inf pass).",
+    "GET /creators/{handle} matches auctions via {host: name} OR {host_address: hl} — 'host_address' may not exist in seeded auctions (needs verification), but seed-based test still finds >=1 auction for Selene so acceptable.",
+    "server.py is 860 lines — still worth splitting into routers.",
+    "Frontend WalletVault: threshold input NaN warning suggests state init uses parseFloat(undefined) — set to '' or 0 initially."
+  ],
+  "updated_files": ["/app/backend/tests/backend_test.py"],
+  "success_rate": {"backend": "100% (47/47 executed, 1 unrelated skip)", "frontend": "100% (storefronts, auto-payout, escrow graceful UI all verified)"},
+  "test_credentials": "Demo wallet via landing-demo-button. Age gate bypass: localStorage.setItem('vv_age','1').",
+  "seed_data_creation": "None new — backend seed provides Selene/Kai/Aurora storefront content and demo users seed earnings ETH:0.35, USDT:120, VELVET:400 for auto-payout tests.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "backend_test.py covers root, auth, dating, feed, auctions, marketplace, classifieds, store (4627 items), AI, messages, wallet+withdraw+faucet, escrow (not-deployed) and now creator storefronts + auto-withdraw. Frontend /wallet path (not /vault) hosts WalletVault. Auto-payout threshold input logs a benign NaN warning on first render. Escrow contract still not deployed — auction-escrow-button falls back to info toast; if contract gets deployed, escrow flow will require MetaMask (unavailable in preview browser)."
+}
