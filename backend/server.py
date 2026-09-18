@@ -118,6 +118,12 @@ class WithdrawReq(BaseModel):
     amount: float
 
 
+class AutoWithdrawReq(BaseModel):
+    enabled: bool
+    currency: str = "ETH"
+    threshold: float = 1.0
+
+
 class EscrowDealReq(BaseModel):
     ref: str
     title: str = ""
@@ -171,6 +177,7 @@ async def ensure_user(address: str):
             "verified": False,
             "balances": dict(DEFAULT_BALANCES),
             "earnings": {"ETH": 0.35, "USDT": 120.0, "VELVET": 400.0},
+            "auto_withdraw": {"enabled": False, "currency": "ETH", "threshold": 1.0},
             "created_at": now_iso(),
         }
         await db.users.insert_one(doc)
@@ -207,6 +214,40 @@ async def credit_earnings(seller_address: str, currency: str, amount: float, met
     earnings[currency] = round(earnings.get(currency, 0) + amount, 6)
     await db.users.update_one({"address": seller_address}, {"$set": {"earnings": earnings}})
     await add_tx(seller_address, "earning", amount, currency, meta)
+    await maybe_auto_withdraw(seller_address)
+
+
+async def _do_withdraw(address: str, currency: str, amount: float, auto: bool = False):
+    user = await db.users.find_one({"address": address})
+    earnings = user.get("earnings", {})
+    available = earnings.get(currency, 0)
+    if amount <= 0 or amount > available + 1e-9:
+        raise HTTPException(400, f"Insufficient {currency} earnings. Available: {available}")
+    earnings[currency] = round(available - amount, 6)
+    await db.users.update_one({"address": address}, {"$set": {"earnings": earnings}})
+    tx_hash = "0x" + secrets.token_hex(32)
+    rec = {"id": new_id(), "address": address, "currency": currency, "amount": amount,
+           "tx_hash": tx_hash, "to": address, "status": "confirmed", "auto": auto,
+           "created_at": now_iso()}
+    await db.withdrawals.insert_one(dict(rec))
+    label = "Auto-payout" if auto else "Payout"
+    await add_tx(address, "withdrawal", -amount, currency, f"{label} to {address[:6]}\u2026{address[-4:]}")
+    return tx_hash, earnings
+
+
+async def maybe_auto_withdraw(address: str):
+    user = await db.users.find_one({"address": address})
+    cfg = user.get("auto_withdraw") or {}
+    if not cfg.get("enabled"):
+        return
+    cur = cfg.get("currency", "ETH")
+    thr = float(cfg.get("threshold", 0) or 0)
+    available = (user.get("earnings") or {}).get(cur, 0)
+    if thr > 0 and available >= thr:
+        try:
+            await _do_withdraw(address, cur, available, auto=True)
+        except HTTPException:
+            pass
 
 
 # ----------------------- Auth -----------------------
@@ -546,26 +587,28 @@ async def get_wallet(address: str = Depends(get_current_address)):
         withdrawals.append(clean(w))
     return {"balances": user.get("balances", DEFAULT_BALANCES),
             "earnings": user.get("earnings", {}),
+            "auto_withdraw": user.get("auto_withdraw", {"enabled": False, "currency": "ETH", "threshold": 1.0}),
             "transactions": txs, "orders": orders, "withdrawals": withdrawals}
 
 
 @api.post("/wallet/withdraw")
 async def withdraw(body: WithdrawReq, address: str = Depends(get_current_address)):
-    user = await db.users.find_one({"address": address})
-    earnings = user.get("earnings", {})
-    available = earnings.get(body.currency, 0)
-    if body.amount <= 0:
-        raise HTTPException(400, "Amount must be greater than zero")
-    if body.amount > available + 1e-9:
-        raise HTTPException(400, f"Insufficient {body.currency} earnings. Available: {available}")
-    earnings[body.currency] = round(available - body.amount, 6)
-    await db.users.update_one({"address": address}, {"$set": {"earnings": earnings}})
-    tx_hash = "0x" + secrets.token_hex(32)
-    rec = {"id": new_id(), "address": address, "currency": body.currency, "amount": body.amount,
-           "tx_hash": tx_hash, "to": address, "status": "confirmed", "created_at": now_iso()}
-    await db.withdrawals.insert_one(dict(rec))
-    await add_tx(address, "withdrawal", -body.amount, body.currency, f"Payout to {address[:6]}\u2026{address[-4:]}")
+    tx_hash, earnings = await _do_withdraw(address, body.currency, body.amount)
     return {"ok": True, "tx_hash": tx_hash, "earnings": earnings}
+
+
+@api.put("/wallet/auto-withdraw")
+async def set_auto_withdraw(body: AutoWithdrawReq, address: str = Depends(get_current_address)):
+    if body.currency not in ("ETH", "USDT", "VELVET"):
+        raise HTTPException(400, "Invalid currency")
+    if body.threshold <= 0:
+        raise HTTPException(400, "Threshold must be greater than zero")
+    cfg = {"enabled": body.enabled, "currency": body.currency, "threshold": body.threshold}
+    await db.users.update_one({"address": address}, {"$set": {"auto_withdraw": cfg}})
+    if body.enabled:
+        await maybe_auto_withdraw(address)
+    user = await get_user(address)
+    return {"auto_withdraw": user.get("auto_withdraw"), "earnings": user.get("earnings")}
 
 
 @api.post("/wallet/faucet")
@@ -753,6 +796,39 @@ async def update_escrow_deal(deal_id: str, body: EscrowStateReq, address: str = 
         updates["last_tx"] = body.tx_hash
     await db.escrow_deals.update_one({"id": deal_id}, {"$set": updates})
     return clean(await db.escrow_deals.find_one({"id": deal_id}))
+
+
+@api.get("/creators/{handle}")
+async def get_creator(handle: str):
+    h = handle.strip()
+    hl = h.lower()
+    # Resolve creator profile: by wallet address, else by display name from seeded profiles.
+    prof = await db.users.find_one({"address": hl})
+    if prof:
+        prof = clean(prof)
+        prof.pop("balances", None); prof.pop("earnings", None); prof.pop("auto_withdraw", None)
+    else:
+        p = await db.profiles.find_one({"name": h})
+        prof = clean(p) if p else {"name": h, "bio": "", "photo": seed.IMG["p2"],
+                                   "tags": [], "verified": False}
+    name = prof.get("name", h)
+
+    posts = []
+    async for x in db.posts.find({"$or": [{"author": name}, {"author_address": hl}]}).sort("created_at", -1):
+        posts.append(clean(x))
+    listings = []
+    async for x in db.marketplace.find({"$or": [{"seller": name}, {"seller_address": hl}]}).sort("created_at", -1):
+        listings.append(clean(x))
+    auctions = []
+    async for x in db.auctions.find({"$or": [{"host": name}, {"host_address": hl}]}).sort("hours_left", 1):
+        auctions.append(clean(x))
+    classifieds = []
+    async for x in db.classifieds.find({"$or": [{"poster": name}, {"poster_address": hl}]}).sort("created_at", -1):
+        classifieds.append(clean(x))
+
+    return {"creator": prof, "posts": posts, "listings": listings,
+            "auctions": auctions, "classifieds": classifieds,
+            "stats": {"posts": len(posts), "listings": len(listings), "auctions": len(auctions)}}
 
 
 @api.get("/")

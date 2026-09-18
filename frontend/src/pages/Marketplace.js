@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
 import api from "../lib/api";
 import { useToast } from "../components/Toast";
 import { PageLoader, SectionHeader, VerifiedBadge } from "../components/common";
@@ -95,7 +96,7 @@ export default function Marketplace() {
                 <h3 className="font-semibold text-sm flex-1 line-clamp-1">{item.title}</h3>
                 <VerifiedBadge show={item.verified} />
               </div>
-              <p className="text-xs text-slate-500 mt-1">by {item.seller}</p>
+              <p className="text-xs text-slate-500 mt-1">by <Link to={`/creator/${encodeURIComponent(item.seller)}`} className="hover:text-gold transition-colors" data-testid="marketplace-seller-link">{item.seller}</Link></p>
               <div className="flex items-center gap-1 text-xs text-gold mt-1">
                 <Star className="w-3.5 h-3.5 fill-gold" /> {item.rating}
               </div>

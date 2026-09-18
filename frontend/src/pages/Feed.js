@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
 import api from "../lib/api";
 import { useToast } from "../components/Toast";
 import { PageLoader, SectionHeader, VerifiedBadge } from "../components/common";
@@ -62,7 +63,7 @@ function PostCard({ post, onLike, onCollect, onTip, onComment }) {
           <img src={post.avatar} alt={post.author} className="w-11 h-11 rounded-full object-cover" />
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="font-semibold">{post.author}</span>
+              <Link to={`/creator/${encodeURIComponent(post.author)}`} className="font-semibold hover:text-gold transition-colors" data-testid="feed-author-link">{post.author}</Link>
               <VerifiedBadge show={post.verified} />
             </div>
             <span className="text-xs text-slate-500 font-mono">creator</span>

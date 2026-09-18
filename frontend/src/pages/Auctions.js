@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { Link, useNavigate } from "react-router-dom";
 import api from "../lib/api";
+import { getEscrowConfig, createDeal } from "../lib/escrow";
 import { useToast } from "../components/Toast";
 import { PageLoader, SectionHeader, VerifiedBadge } from "../components/common";
 import { useWallet } from "../context/WalletContext";
-import { Gavel, Clock, Users, TrendingUp } from "lucide-react";
+import { Gavel, Clock, Users, TrendingUp, Lock } from "lucide-react";
 
 function BidModal({ auction, onClose, onBid }) {
   const min = +(auction.current_bid + 0.01).toFixed(3);
@@ -51,11 +53,14 @@ function BidModal({ auction, onClose, onBid }) {
 export default function Auctions() {
   const [auctions, setAuctions] = useState(null);
   const [active, setActive] = useState(null);
+  const [escrowCfg, setEscrowCfg] = useState({ deployed: false });
+  const [securing, setSecuring] = useState(null);
   const { push } = useToast();
   const { refreshUser } = useWallet();
+  const navigate = useNavigate();
 
   const load = async () => setAuctions((await api.get("/auctions")).data);
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); getEscrowConfig().then(setEscrowCfg).catch(() => {}); }, []);
 
   const bid = async (auction, amount) => {
     try {
@@ -67,6 +72,31 @@ export default function Auctions() {
     } catch (e) {
       push(e?.response?.data?.detail || "Bid failed", "error");
     }
+  };
+
+  const secureWithEscrow = async (a) => {
+    if (!escrowCfg.deployed) {
+      push("On-chain escrow is being activated — deployer wallet needs Sepolia funds. Try again soon.", "info");
+      return;
+    }
+    if (!window.ethereum) {
+      push("Connect MetaMask (with Sepolia ETH) to lock your booking in escrow.", "info");
+      return;
+    }
+    if (!a.host_address) {
+      push("This host hasn't linked an on-chain wallet yet, so escrow isn't available for this auction.", "info");
+      return;
+    }
+    setSecuring(a.id);
+    try {
+      const { txHash, onchainId } = await createDeal(escrowCfg, a.host_address, a.current_bid, a.id);
+      await api.post("/escrow/deals", { ref: a.id, title: a.title, seller: a.host_address, amount: a.current_bid, onchain_id: onchainId, tx_hash: txHash });
+      push("Booking funds locked in escrow! See the Escrow Center.", "success");
+      navigate("/escrow");
+    } catch (e) {
+      push(e?.reason || e?.message || "Escrow deposit failed", "error");
+    }
+    setSecuring(null);
   };
 
   if (!auctions) return <PageLoader />;
@@ -88,7 +118,7 @@ export default function Auctions() {
                 <Clock className="w-3.5 h-3.5" /> {a.hours_left}h left
               </span>
               <div className="absolute bottom-3 left-4 flex items-center gap-1.5">
-                <span className="font-display font-bold text-lg">{a.host}</span>
+                <Link to={`/creator/${encodeURIComponent(a.host)}`} className="font-display font-bold text-lg hover:text-gold transition-colors" data-testid="auction-host-link">{a.host}</Link>
                 <VerifiedBadge show={a.verified} />
               </div>
             </div>
@@ -107,6 +137,9 @@ export default function Auctions() {
               </div>
               <button onClick={() => setActive(a)} className="btn-gold rounded-xl w-full py-2.5 mt-4 flex items-center justify-center gap-2" data-testid="auction-bid-button">
                 <Gavel className="w-4 h-4" /> Place Bid
+              </button>
+              <button onClick={() => secureWithEscrow(a)} disabled={securing === a.id} className="btn-ghost rounded-xl w-full py-2 mt-2 flex items-center justify-center gap-2 text-xs" data-testid="auction-escrow-button">
+                <Lock className="w-3.5 h-3.5 text-gold" /> {securing === a.id ? "Locking funds…" : "Secure booking with Escrow"}
               </button>
             </div>
           </motion.div>

@@ -17,6 +17,7 @@ import AIMatchmaker from "./pages/AIMatchmaker";
 import Messages from "./pages/Messages";
 import WalletVault from "./pages/WalletVault";
 import Escrow from "./pages/Escrow";
+import Storefront from "./pages/Storefront";
 
 function Shell() {
   const { address, loaded } = useWallet();
@@ -44,6 +45,7 @@ function Shell() {
             <Route path="/ai" element={<AIMatchmaker />} />
             <Route path="/messages" element={<Messages />} />
             <Route path="/escrow" element={<Escrow />} />
+            <Route path="/creator/:handle" element={<Storefront />} />
             <Route path="/wallet" element={<WalletVault />} />
           </Routes>
         </main>

@@ -20,10 +20,24 @@ export default function WalletVault() {
   const [profile, setProfile] = useState({ name: "", city: "", bio: "" });
   const [saving, setSaving] = useState(false);
   const [withdrawing, setWithdrawing] = useState(null);
+  const [aw, setAw] = useState({ enabled: false, currency: "ETH", threshold: 1 });
+  const [savingAw, setSavingAw] = useState(false);
 
   const load = async () => setData((await api.get("/wallet")).data);
   useEffect(() => { load(); }, []);
   useEffect(() => { if (user) setProfile({ name: user.name || "", city: user.city || "", bio: user.bio || "" }); }, [user]);
+  useEffect(() => { if (data?.auto_withdraw) setAw(data.auto_withdraw); }, [data]);
+
+  const saveAutoWithdraw = async (next) => {
+    setSavingAw(true);
+    try {
+      const { data: res } = await api.put("/wallet/auto-withdraw", next);
+      setAw(res.auto_withdraw);
+      push(next.enabled ? "Auto-payout enabled" : "Auto-payout disabled", "success");
+      refreshUser(); load();
+    } catch (e) { push(e?.response?.data?.detail || "Save failed", "error"); }
+    setSavingAw(false);
+  };
 
   const faucet = async () => {
     setClaiming(true);
@@ -107,10 +121,44 @@ export default function WalletVault() {
             );
           })}
         </div>
+        <div className="mt-5 pt-4 border-t border-white/10" data-testid="auto-payout-settings">
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <div>
+              <p className="text-sm font-semibold flex items-center gap-2"><Banknote className="w-4 h-4 text-gold" /> Auto-Payout</p>
+              <p className="text-xs text-slate-500 mt-1">Automatically withdraw earnings when they reach your threshold.</p>
+            </div>
+            <button
+              onClick={() => saveAutoWithdraw({ ...aw, enabled: !aw.enabled })}
+              disabled={savingAw}
+              className={`relative w-12 h-6 rounded-full transition-colors ${aw.enabled ? "bg-gold" : "bg-white/15"}`}
+              data-testid="auto-payout-toggle"
+              aria-label="Toggle auto payout"
+            >
+              <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-obsidian transition-transform ${aw.enabled ? "translate-x-6" : ""}`} />
+            </button>
+          </div>
+          {aw.enabled && (
+            <div className="flex items-end gap-3 mt-4 flex-wrap">
+              <div>
+                <label className="text-xs text-slate-500 font-mono">Currency</label>
+                <select value={aw.currency} onChange={(e) => setAw({ ...aw, currency: e.target.value })} className="block bg-black/30 rounded-xl px-3 py-2 mt-1 outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-currency">
+                  {["ETH", "USDT", "VELVET"].map((c) => <option key={c} className="bg-panel">{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-slate-500 font-mono">Threshold</label>
+                <input type="number" step="0.01" value={aw.threshold} onChange={(e) => setAw({ ...aw, threshold: parseFloat(e.target.value) })} className="block w-28 bg-black/30 rounded-xl px-3 py-2 mt-1 font-mono outline-none border border-white/10 focus:border-gold/40" data-testid="auto-payout-threshold" />
+              </div>
+              <button onClick={() => saveAutoWithdraw({ ...aw, enabled: true })} disabled={savingAw} className="btn-gold rounded-xl px-5 py-2 text-sm" data-testid="auto-payout-save">
+                {savingAw ? "Saving…" : "Save"}
+              </button>
+            </div>
+          )}
+        </div>
+
         {(data.withdrawals || []).length > 0 && (
           <div className="mt-5 pt-4 border-t border-white/10">
-            <p className="text-xs uppercase tracking-widest font-mono text-gold/80 mb-3">Payout History</p>
-            <div className="space-y-2 max-h-40 overflow-auto no-scrollbar">
+            <p className="text-xs uppercase tracking-widest font-mono text-gold/80 mb-3">Payout History</p>            <div className="space-y-2 max-h-40 overflow-auto no-scrollbar">
               {data.withdrawals.map((w) => (
                 <div key={w.id} className="flex items-center justify-between text-sm" data-testid="withdrawal-row">
                   <a href={`https://sepolia.etherscan.io/tx/${w.tx_hash}`} target="_blank" rel="noreferrer" className="font-mono text-cyan text-xs hover:underline truncate max-w-[55%]">
