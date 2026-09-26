@@ -137,3 +137,8 @@ dist
 
 # vercel
 .vercel
+.env.*
+*.env
+credentials.json
+*.key
+.credentials
